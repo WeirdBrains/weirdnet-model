@@ -2,6 +2,15 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-11-29: release with the Rust weirdnet-release (helpers 0.5.0)
+
+- What changed: Releases now go through the Rust `weirdnet-release` from weirdnet-project-helpers 0.5.0. The crate source is vendored in `scripts/weirdnet-release/` with `weirdnet-vendor` and run with `scripts/weirdnet-release/run`. The Python `scripts/weirdnet_release.py` is gone, and `release.toml` pins `helpers = "0.5.0"`. Docs, comments and CI now name the new command.
+- Commits: this change (see `git log`).
+- Checks: Before and after, run offline on the branch (no hooks, no crates.io): `validate` was identical (exit 0) and `--dry-run` was identical (exit 0) against the old Python script. `weirdnet-vendor --check` passes. `cargo metadata` shows the same workspace members, and Cargo.lock is untouched.
+- Not tested: CI on GitHub (not pushed yet), a real release.
+- Left: nothing for the release tool.
+- Next: push when Michael approves.
+
 ## 2026-11-27: release 0.5.5
 
 What changed: release `v0.5.5` (tag [v0.5.5](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.5.5), the `release: v0.5.5` commit right after this entry). It ships text to speech (`e0dbe7e`, entry below: `Purpose::Speak`, eight speech catalog entries with cited speech profiles, restricted-license downloads, speech detection from GGUF headers, video limits to the agent) to [crates.io](https://crates.io/crates/weirdnet-model/0.5.5); docs at [docs.rs](https://docs.rs/weirdnet-model/0.5.5). The `agent` feature now needs [weirdnet-agent](https://crates.io/crates/weirdnet-agent) 0.5.11.
