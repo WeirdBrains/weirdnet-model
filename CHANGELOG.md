@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-02
+
 ### Added
 
 - Catalog entries `inkling-2-mini` (Inkling 2 Mini, ggml-org's IQ4_NL GGUF with its Q8_0 vision projector, Apache-2.0; the launch values of Caveling 2 Mini), and the vLLM chat checkpoints `qwen3-vl-8b` (Qwen3-VL 8B Instruct, four shards, Apache-2.0) and `qwen3.8-27b-nvfp4` (RadixArk's NVFP4 quantization of Qwen3.8 27B, three shards, Apache-2.0), with `hw` constants `INKLING_2_MINI`, `QWEN3_VL_8B` and `QWEN3_8_27B_NVFP4`. Sizes, SHA-256 and Hub commits are from the Hugging Face API.
