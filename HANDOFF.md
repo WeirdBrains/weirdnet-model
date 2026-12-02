@@ -2,6 +2,18 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-12-02: release 0.5.6
+
+What changed: release `v0.5.6` (tag [v0.5.6](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.5.6), the `release: v0.5.6` commit right after this entry). It ships the catalog work below (`75b494b`) to [crates.io](https://crates.io/crates/weirdnet-model/0.5.6); docs at [docs.rs](https://docs.rs/weirdnet-model/0.5.6).
+
+Release approval: m3talsmith approved patch releases without asking ("Don't ask about publishing").
+
+Checks run: CI green on `c86e521` (Linux check and cpu-dispatch, macOS, Windows); `cargo semver-checks` against 0.5.5 with `agent` and with `llama,agent` (no semver update required); the release script's checks from [release.toml](release.toml), then `cargo publish`.
+
+Not tested: as in the entry below.
+
+What's left and next: as in the entry below.
+
 ## 2026-12-02: catalog: Caveling 2 Mini, vLLM speech-to-text, sharded entries, engine arguments
 
 What changed (`75b494b` on main, for release 0.5.6; see [CHANGELOG.md](CHANGELOG.md) `Unreleased`), requested for Michael by llm fu (Caveling 2 Mini) and llm dev (speech-to-text):
