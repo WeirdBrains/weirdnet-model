@@ -80,6 +80,12 @@ pub fn download(store: &ModelStore, spec: &ModelSpec, consent: &Consent, progres
             spec.id
         )));
     }
+    if crate::hw::gated(spec) && !store.has_token() {
+        return Err(Error::Model(format!(
+            "{} is a gated Hugging Face repo ({}): accept its terms on the Hub, then set HF_TOKEN on this node",
+            spec.id, spec.repo
+        )));
+    }
     check_file(&spec.file)?;
     let file = File { url: spec.url(store.hub()), repo: &spec.repo, name: &spec.file, size: spec.size, sha256: spec.sha256.as_deref() };
     fetch(store, &file, &store.path(spec), &store.part_path(spec), progress)
@@ -287,6 +293,63 @@ mod tests {
         let hits = hub.requests();
         download(&store, &spec, &Consent::given(&spec), &mut |_| true).unwrap();
         assert_eq!(hub.requests(), hits);
+    }
+
+    #[test]
+    fn a_gated_entry_needs_a_token_before_any_request() {
+        let e = crate::hw::find(crate::hw::COHERE_TRANSCRIBE_03_2026).unwrap();
+        let hub = MockHub::start("/nothing", b"x".to_vec());
+        let tmp = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(tmp.path()).with_hub(hub.url());
+        let err = download(&store, &e.spec, &Consent::given(&e.spec), &mut |_| true).unwrap_err().to_string();
+        assert!(err.contains("gated") && err.contains("HF_TOKEN"), "{err}");
+        assert_eq!(hub.requests(), 0);
+        // With a token the gate lets the request go (the mock has no such file).
+        let with = store.clone().with_token(crate::HfToken::new("hf_x"));
+        let err = download(&with, &e.spec, &Consent::given(&e.spec), &mut |_| true).unwrap_err().to_string();
+        assert!(!err.contains("gated"), "{err}");
+        assert_eq!(hub.requests(), 1);
+        // Another repo is not gated.
+        assert!(!crate::hw::gated(&spec_for(b"abc")));
+    }
+
+    #[test]
+    fn the_shards_of_one_entry_download_together_each_checked() {
+        let shards = [b"first shard bytes".to_vec(), b"second".to_vec()];
+        let sum = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let files: Vec<ModelSpec> = shards
+            .iter()
+            .enumerate()
+            .map(|(i, b)| ModelSpec {
+                id: "sharded".into(),
+                label: "Sharded".into(),
+                repo: "o/n".into(),
+                file: format!("model-0000{}-of-00002.safetensors", i + 1),
+                size: b.len() as u64,
+                sha256: Some(sum(b)),
+            })
+            .collect();
+        let routes =
+            files.iter().zip(&shards).map(|(f, b)| (format!("/o/n/resolve/main/{}", f.file), "application/octet-stream", b.clone())).collect();
+        let hub = MockHub::start_with(routes);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(tmp.path()).with_hub(hub.url());
+        let mut last = 0.0;
+        let first = download_parts(&store, &files, &Consent::given(&files[0]), &mut |p| {
+            last = p.fraction();
+            true
+        })
+        .unwrap();
+        assert_eq!(first, store.path(&files[0]));
+        assert!(files.iter().all(|f| store.installed(f)));
+        assert_eq!(last, 1.0);
+        // A bad hash on any shard is refused and deleted.
+        let mut bad = files.clone();
+        bad[1].sha256 = Some("0".repeat(64));
+        store.remove(&bad[1]);
+        let err = download_parts(&store, &bad, &Consent::given(&bad[0]), &mut |_| true).unwrap_err();
+        assert!(matches!(err, Error::Checksum { .. }), "{err}");
+        assert!(!store.installed(&bad[1]));
     }
 
     #[test]

@@ -31,7 +31,8 @@ pub struct RepoFile {
 }
 
 /// The GGUF files of `repo` on the Hub at `hub` (names, sizes and hashes from the file metadata;
-/// no weights are downloaded). Projector (`mmproj-`) and draft (`mtp-`) files are left out. No
+/// no weights are downloaded). Projector (`mmproj-`) and draft (`mtp-`, `dspark-`) files and
+/// importance matrices (`imatrix`) are left out. No
 /// token; see [`Hub::repo_files`].
 pub fn repo_files(hub: &str, repo: &str) -> Result<Vec<RepoFile>> {
     Hub::new(hub).repo_files(repo)
@@ -50,14 +51,20 @@ fn siblings(v: &Value) -> Vec<RepoFile> {
         .collect()
 }
 
-/// The Hub's file list in a repo's model info (`siblings`), GGUF model files only.
+/// The Hub's file list in a repo's model info (`siblings`), GGUF model files only: not
+/// projectors (`mmproj-`), draft models for speculative decoding (`mtp-`, `dspark-`; a repo's
+/// smallest GGUF is often one) nor importance matrices (`imatrix`, which are not models).
 pub fn parse_files(v: &Value) -> Vec<RepoFile> {
     siblings(v)
         .into_iter()
         .filter(|f| {
             let file = f.name.rsplit('/').next().unwrap_or(&f.name);
             let lower = file.to_ascii_lowercase();
-            lower.ends_with(".gguf") && !lower.starts_with("mmproj") && !lower.starts_with("mtp-")
+            lower.ends_with(".gguf")
+                && !lower.starts_with("mmproj")
+                && !lower.starts_with("mtp-")
+                && !lower.starts_with("dspark-")
+                && !lower.starts_with("imatrix")
         })
         .collect()
 }
@@ -301,7 +308,8 @@ pub fn split_part(name: &str) -> Option<(&str, u32, u32)> {
 const QUANTS: &[&str] = &[
     "IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ2_M", "IQ3_XXS", "IQ3_XS", "IQ3_S", "IQ3_M", "IQ4_XS", "IQ4_NL", "TQ1_0", "TQ2_0", "Q2_K_XL",
     "Q2_K_L", "Q2_K_S", "Q3_K_XL", "Q3_K_L", "Q3_K_M", "Q3_K_S", "Q4_K_XL", "Q4_K_L", "Q4_K_M", "Q4_K_S", "Q5_K_XL", "Q5_K_L", "Q5_K_M", "Q5_K_S",
-    "Q6_K_XL", "Q6_K_L", "Q8_K_XL", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "MXFP4", "BF16", "F16", "F32",
+    "Q6_K_XL", "Q6_K_L", "Q8_K_XL", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "MXFP4", "NVFP4", "BF16", "F16",
+    "F32",
 ];
 
 /// The quantization in a GGUF file name (`Qwen3-8B-Q4_K_M.gguf` is `Q4_K_M`), if it names one.
@@ -557,6 +565,25 @@ mod tests {
         assert_eq!(files[1].sha256, None);
         let spec = ModelSpec::from_repo_file("o/n", &files[1]).unwrap();
         assert_eq!((spec.id.as_str(), spec.file.as_str(), spec.size), ("m-Q8_0", "sub/m-Q8_0.GGUF", 200));
+    }
+
+    #[test]
+    fn a_repo_with_a_draft_model_and_an_importance_matrix_lists_only_the_models() {
+        // caveman-so/caveling-2-mini-GGUF (sizes and hashes from the Hub, 2026-12-02).
+        let json = r#"{"id":"caveman-so/caveling-2-mini-GGUF","siblings":[
+            {"rfilename":".gitattributes","size":1902},
+            {"rfilename":"Caveling-2-Mini-NVFP4.gguf","size":18233040256,"lfs":{"sha256":"ee853ce261856ba163a3a7b57712fb6c0302065257ed4359fbe1856979126117"}},
+            {"rfilename":"Caveling-2-Mini-Q4_K_M.gguf","size":18398579616,"lfs":{"sha256":"aab63d16dac44b32f57d53aa1982e9f18f130b88b992c10539f24feee87cd254"}},
+            {"rfilename":"dspark-Caveling-2-Mini-Q8_0.gguf","size":404128928,"lfs":{"sha256":"a042ef0a944da93159ca28a31537098a80421e26dff6de577598bec08182ea87"}},
+            {"rfilename":"imatrix.gguf","size":90752032,"lfs":{"sha256":"2c1fcde64556de9d2324798270c4b32ffcbc2f47e35cb0b8974b51971d4331fa"}},
+            {"rfilename":"mmproj-Caveling-2-Mini-BF16.gguf","size":641806400},
+            {"rfilename":"mmproj-Caveling-2-Mini-Q8_0.gguf","size":345911360}]}"#;
+        let files = parse_files(&serde_json::from_str(json).unwrap());
+        let models = group_files(&files);
+        let named: Vec<_> = models.iter().map(|m| (m.id.as_str(), m.quant.as_deref())).collect();
+        // The smallest file is no longer the 386 MiB drafter.
+        assert_eq!(named, [("Caveling-2-Mini-NVFP4", Some("NVFP4")), ("Caveling-2-Mini-Q4_K_M", Some("Q4_K_M"))]);
+        assert_eq!(quant_of("m-nvfp4.gguf").as_deref(), Some("NVFP4"));
     }
 
     #[test]

@@ -24,10 +24,13 @@
 //! - [`worker`]: an [`Engine`] on its own thread, streaming text with cancel.
 //! - [`cpu`]: whether this CPU can run the compiled-in llama.cpp (checked before it loads).
 //! - [`hw`]: what accelerators and memory this machine has, the memory budget for models, a
-//!   tiered catalog with footprints (chat, embedding and a speech-to-text model with the
-//!   `transcribe` role, [`hw::Purpose::Transcribe`], and text-to-speech models with the `speak`
-//!   role, [`hw::Purpose::Speak`]), [`hw::plan`] to pick models that fit, [`hw::transcriber`]
-//!   for the speech-to-text one and [`hw::speaker`] for a text-to-speech one.
+//!   tiered catalog with footprints (chat, embedding and speech-to-text models, GGUF or vLLM
+//!   checkpoints, with the `transcribe` role, [`hw::Purpose::Transcribe`], and text-to-speech
+//!   models with the `speak` role, [`hw::Purpose::Speak`]), [`hw::plan`] to pick models that fit, [`hw::transcriber`]
+//!   for the speech-to-text one and [`hw::speaker`] for a text-to-speech one. Sharded checkpoints
+//!   list their shards with a hash each ([`hw::CatalogEntry::files`]), and an entry carries the
+//!   extra engine arguments it needs ([`hw::CatalogEntry::engine_args`], such as vLLM's
+//!   `--trust-remote-code`).
 //! - [`speech`]: what a speaking model does ([`SpeechProfile`]), from the catalog, from a
 //!   hand-placed GGUF's headers ([`speech::from_gguf`]) or kept with its limits.
 //! - `llama` (feature): the llama.cpp [`Engine`].

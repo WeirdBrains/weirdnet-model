@@ -56,15 +56,90 @@ let plan = weirdnet_model::hw::plan(&hw, weirdnet_model::hw::budget(&hw, None, N
 ## Speech to text
 
 Each catalog entry has a `Purpose`, its role on a node: `chat`, `embedding`, `transcribe` or `speak`
-(`Purpose::as_str` and `Purpose::parse` give the wire names). The `transcribe` entry is
-[Voxtral Mini 3B](https://huggingface.co/ggml-org/Voxtral-Mini-3B-2507-GGUF)
-(`hw::VOXTRAL_MINI_3B`, Q4_K_M, Apache-2.0), which llama.cpp runs with its audio encoder:
-`CatalogEntry::projector()` is that pinned `mmproj` file, downloaded through the same consent
-gate and counted in `footprint`. Audio goes in as an `input_audio` part and the transcript comes
-back as text, so a soundtrack can become text for models without audio.
+(`Purpose::as_str` and `Purpose::parse` give the wire names). Audio goes in as an `input_audio`
+part and the transcript comes back as text, so a soundtrack can become text for models without
+audio. The `transcribe` entries:
 
-`hw::plan` never proposes it, since transcription is optional; `hw::transcriber(&budget)` returns
-it when it fits, and `hw::by_purpose(Purpose::Transcribe)` lists the entries.
+| Id | Model | Engine | License |
+|---|---|---|---|
+| `voxtral-mini-3b` | [Voxtral Mini 3B GGUF](https://huggingface.co/ggml-org/Voxtral-Mini-3B-2507-GGUF) (Q4_K_M) | llama.cpp | Apache-2.0 |
+| `qwen3-asr-1.7b` | [Qwen3-ASR 1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B), two shards | vLLM | Apache-2.0 |
+| `whisper-large-v3-turbo` | [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | vLLM | MIT |
+| `cohere-transcribe-03-2026` | [Cohere Transcribe 03-2026](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026), gated, needs `--trust-remote-code` | vLLM | Apache-2.0 |
+
+Voxtral is `hw::VOXTRAL_MINI_3B`, which llama.cpp runs with its audio encoder:
+`CatalogEntry::projector()` is that pinned `mmproj` file, downloaded through the same consent
+gate and counted in `footprint`. The others are Hugging Face checkpoints for vLLM with
+`vllm[audio]` (`hw::QWEN3_ASR_1_7B`, `hw::WHISPER_LARGE_V3_TURBO`,
+`hw::COHERE_TRANSCRIBE_03_2026`; since 0.5.6): `spec.repo` is the repo vLLM serves,
+`CatalogEntry::revision()` the commit their sizes and SHA-256 were read at (for vLLM's
+`--revision`), and `CatalogEntry::files()` the weights files. Whisper-style models decode 30
+second windows (`limits::WHISPER_CHUNK_SECONDS`).
+
+`hw::plan` never proposes a transcriber, since transcription is optional;
+`hw::transcriber(&budget)` returns the GGUF one when it fits (llama.cpp runs it, and
+`download` fetches it), and `hw::by_purpose(Purpose::Transcribe)` lists all the entries.
+
+### Sharded checkpoints
+
+An entry's `spec` is one file with one hash. A checkpoint in several files (Qwen3-ASR's two
+safetensors shards) keeps its first shard in `spec`, the file the engine loads the checkpoint
+from, and lists every shard, each with its own size and SHA-256, in `CatalogEntry::files()`. The
+shards share the entry's id, so one `Consent` covers them and `download_parts` fetches them
+together and checks each hash; an entry with one file lists just `spec`:
+
+```rust
+use weirdnet_model::{Consent, ModelStore, download::download_parts, hw};
+
+let asr = hw::find(hw::QWEN3_ASR_1_7B).unwrap();
+for shard in asr.files() {
+    println!("{} {} bytes sha256 {}", shard.file, shard.size, shard.sha256.as_deref().unwrap());
+}
+assert!(asr.is_sharded() && asr.weights_bytes() == asr.files().iter().map(|f| f.size).sum::<u64>());
+
+// After showing the user what will be fetched (`ModelSpec::consent_text`):
+let store = ModelStore::from_env();
+let consent = Consent::given(&asr.spec);
+download_parts(&store, &asr.files(), &consent, &mut |_| true)?;
+# Ok::<(), weirdnet_model::Error>(())
+```
+
+`footprint` counts every shard. Only the weights are pinned; the config and tokenizer files come
+with the repo when vLLM loads it at `revision()`.
+
+### Engine arguments and gated repos
+
+`CatalogEntry::engine_args()` is what the entry needs on its engine's command line besides the
+arguments an app sets for every model: vLLM arguments for a checkpoint, `llama-server` arguments
+for a GGUF entry. An app appends them to the launch's extra arguments, after the operator's own.
+Cohere Transcribe's repo ships its modeling code, so vLLM needs `--trust-remote-code`:
+
+```rust
+use weirdnet_model::hw;
+
+let cohere = hw::find(hw::COHERE_TRANSCRIBE_03_2026).unwrap();
+let mut extra_args: Vec<String> = Vec::new(); // the operator's own
+extra_args.extend(cohere.engine_args().iter().map(|a| a.to_string()));
+assert_eq!(extra_args, ["--trust-remote-code"]);
+```
+
+`CatalogEntry::gated()` marks a repo whose terms must be accepted on the Hub; `download` then
+needs a token on the downloading node (`HF_TOKEN`, read by `ModelStore::from_env`) and says so
+before sending any request when there is none (`hw::gated(&spec)` asks about any file of the
+repo). Entries that need nothing extra return an empty `engine_args()`.
+
+## Chat models with their own launch values
+
+`caveling-2-mini` (`hw::CAVELING_2_MINI`, since 0.5.6) is
+[Caveling 2 Mini](https://huggingface.co/caveman-so/caveling-2-mini-GGUF), caveman-so's
+Apache-2.0 fine-tune of Inkling 2 Mini (26B mixture of experts, 3.4B active, text and vision)
+that spends about 43% fewer reasoning tokens. The entry pins the Q4_K_M GGUF and the Q8_0 vision
+projector (`CatalogEntry::projector`); the repo also holds an NVFP4 file, a draft model for
+speculative decoding and an importance matrix, which are not the chat model, so `hf::parse_files`
+leaves the drafter (`dspark-`) and the matrix (`imatrix`) out and a pull picks a model file. It runs at
+a context of 346112 tokens (`launch_context()`, the figure its `footprint` is sized at), with
+`launch_gpu_layers()` of 99 and `engine_args()` of `-fa on --jinja`. `hw::plan` still prefers
+the larger Qwen3 models that fit.
 
 ## Text to speech
 

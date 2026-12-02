@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- Catalog entries `caveling-2-mini` (Caveling 2 Mini, the Q4_K_M GGUF with its Q8_0 vision projector, Apache-2.0), and the speech-to-text checkpoints `qwen3-asr-1.7b` (two shards, Apache-2.0), `whisper-large-v3-turbo` (MIT) and `cohere-transcribe-03-2026` (gated, Apache-2.0), with `hw` constants `CAVELING_2_MINI`, `QWEN3_ASR_1_7B`, `WHISPER_LARGE_V3_TURBO` and `COHERE_TRANSCRIBE_03_2026`.
+- `CatalogEntry::files` (every weights file with its own size and SHA-256), `is_sharded` and `weights_bytes`: a sharded checkpoint lists its shards, an entry with one file just `spec`.
+- `CatalogEntry::engine_args` (extra engine arguments: `--trust-remote-code` for Cohere Transcribe, `-fa on --jinja` for Caveling 2 Mini), `launch_context`, `launch_gpu_layers`, `revision` (the Hub commit the hashes were read at) and `gated`; `hw::gated`.
+- `NVFP4` as a quantization name in `hf::quant_of`.
+
+### Changed
+
+- `download` refuses a file of a gated catalog entry, before any request, when the store has no Hugging Face token.
+- `hw::transcriber` picks among the GGUF entries only (llama.cpp runs them); the vLLM checkpoints are listed by `hw::by_purpose`.
+- `CatalogEntry::footprint` counts every shard.
+
+### Fixed
+
+- `hf::parse_files` (and so `Hub::models` and `repo_files`) leaves out `dspark-` draft models and `imatrix` files, which a repo's smallest-file pick chose over the model.
+
 ## [0.5.5] - 2026-11-27
 
 ### Added

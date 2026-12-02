@@ -5,10 +5,14 @@
 //! - [`budget()`]: the memory models may use (85% of VRAM, or of unified memory after an OS
 //!   reserve), with overrides.
 //! - [`catalog()`] and [`find()`]: a small tiered catalog of chat, embedding, speech-to-text
-//!   ([`Purpose::Transcribe`]) and text-to-speech ([`Purpose::Speak`], each with its
+//!   ([`Purpose::Transcribe`], GGUF for llama.cpp and checkpoints for vLLM) and text-to-speech ([`Purpose::Speak`], each with its
 //!   [`SpeechProfile`](crate::SpeechProfile)) models with their memory footprints; entries are
 //!   [`ModelSpec`](crate::ModelSpec)s where this crate pins the file (and the projector a model
-//!   needs, [`CatalogEntry::projector`]), so they download through the consent gate.
+//!   needs, [`CatalogEntry::projector`]), so they download through the consent gate. A
+//!   checkpoint in several files lists them in [`CatalogEntry::files`], each with its own hash,
+//!   and an entry that needs extra engine arguments carries them in [`CatalogEntry::engine_args`]
+//!   (`--trust-remote-code` for a vLLM checkpoint with custom code); [`CatalogEntry::gated`]
+//!   and [`gated()`] mark a repo that needs a token.
 //! - [`plan()`]: the main chat model, a stand-in and an embedding model that fit the budget;
 //!   [`transcriber()`]: the speech-to-text model that fits, and [`speaker()`] a text-to-speech
 //!   model that fits, for apps that want one. [`restricted_license()`]: the license a download
@@ -19,9 +23,9 @@ mod sizing;
 
 pub use detect::{Accel, Gpu, Hardware, detect, parse_meminfo_total, parse_nvidia_smi};
 pub use sizing::{
-    Budget, CatalogEntry, FISH_AUDIO_DRAMA_3, KOKORO_82M, Plan, Purpose, QWEN3_TTS_0_6B_BASE, QWEN3_TTS_0_6B_CUSTOMVOICE, QWEN3_TTS_1_7B_BASE,
-    QWEN3_TTS_1_7B_CUSTOMVOICE, QWEN3_TTS_1_7B_VOICEDESIGN, VOXCPM2, VOXTRAL_MINI_3B, budget, by_purpose, catalog, find, plan, restricted_license,
-    speaker, transcriber,
+    Budget, CAVELING_2_MINI, COHERE_TRANSCRIBE_03_2026, CatalogEntry, FISH_AUDIO_DRAMA_3, KOKORO_82M, Plan, Purpose, QWEN3_ASR_1_7B,
+    QWEN3_TTS_0_6B_BASE, QWEN3_TTS_0_6B_CUSTOMVOICE, QWEN3_TTS_1_7B_BASE, QWEN3_TTS_1_7B_CUSTOMVOICE, QWEN3_TTS_1_7B_VOICEDESIGN, VOXCPM2,
+    VOXTRAL_MINI_3B, WHISPER_LARGE_V3_TURBO, budget, by_purpose, catalog, find, gated, plan, restricted_license, speaker, transcriber,
 };
 
 /// 1 GiB.

@@ -76,11 +76,44 @@ pub const VOXCPM2: &str = "voxcpm2";
 /// operator's explicit acceptance ([`Consent::accepting_license`](crate::Consent::accepting_license)).
 pub const FISH_AUDIO_DRAMA_3: &str = "fish-audio-drama-3";
 
+/// Caveling 2 Mini: caveman-so's fine-tune of Inkling 2 Mini (26B mixture of experts, 3.4B
+/// active, text and vision, Apache-2.0) that spends about 43% fewer reasoning tokens, as the
+/// Q4_K_M GGUF with its Q8_0 vision projector ([`CatalogEntry::projector`]) for llama.cpp. Since 0.5.6.
+pub const CAVELING_2_MINI: &str = "caveling-2-mini";
+
+/// Speech-to-text entries ([`Purpose::Transcribe`]) that vLLM serves (the Hugging Face checkpoint,
+/// not a GGUF; install `vllm[audio]`). Since 0.5.6.
+///
+/// Qwen3-ASR 1.7B (Apache-2.0): two safetensors shards ([`CatalogEntry::files`]).
+pub const QWEN3_ASR_1_7B: &str = "qwen3-asr-1.7b";
+/// Whisper large-v3-turbo (MIT), for vLLM. Whisper-style: 30 second windows
+/// ([`WHISPER_CHUNK_SECONDS`](crate::limits::WHISPER_CHUNK_SECONDS)).
+pub const WHISPER_LARGE_V3_TURBO: &str = "whisper-large-v3-turbo";
+/// Cohere Transcribe 03-2026 (Apache-2.0), for vLLM. The Hub repo is gated
+/// ([`CatalogEntry::gated`]: accept its terms and set `HF_TOKEN`) and carries custom code, so
+/// vLLM needs `--trust-remote-code` ([`CatalogEntry::engine_args`]).
+pub const COHERE_TRANSCRIBE_03_2026: &str = "cohere-transcribe-03-2026";
+
+/// The context [`CAVELING_2_MINI`] is sized and launched at (the 262144 an engine's default
+/// plan assumes does not leave room for its KV cache next to the weights on one node).
+const CAVELING_CONTEXT: u32 = 346_112;
+
 /// Bytes of Qwen3-TTS's speech tokenizer (`speech_tokenizer/model.safetensors`, the same file in
 /// every Qwen3-TTS repo), which vLLM-Omni loads next to the checkpoint.
 const QWEN3_TTS_TOKENIZER_BYTES: u64 = 682_293_092;
 /// Where Drama 3's weights come from, for the license check on hand-built specs.
 const DRAMA_3_UPSTREAM: &str = "fishaudio/drama-3";
+
+/// A later shard of a sharded checkpoint: file name, bytes, SHA-256.
+type Shard = (&'static str, u64, &'static str);
+
+/// The shards after the first of a sharded entry (the first is [`CatalogEntry::spec`]), in order.
+fn later_shards(id: &str) -> &'static [Shard] {
+    match id {
+        QWEN3_ASR_1_7B => &[("model-00002-of-00002.safetensors", 478_200_688, "6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc")],
+        _ => &[],
+    }
+}
 
 /// A catalog model with what it needs in memory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -107,7 +140,7 @@ impl CatalogEntry {
     /// context, plus 10% for compute buffers.
     pub fn footprint(&self, slots: u32) -> u64 {
         let kv = self.kv_bytes_per_token * self.context as u64 * slots as u64;
-        let weights = self.spec.size + self.projector().map_or(0, |p| p.size) + self.companion_bytes();
+        let weights = self.weights_bytes() + self.projector().map_or(0, |p| p.size) + self.companion_bytes();
         (weights + kv) + (weights + kv) / 10
     }
 
@@ -116,6 +149,111 @@ impl CatalogEntry {
             QWEN3_TTS_0_6B_CUSTOMVOICE | QWEN3_TTS_0_6B_BASE | QWEN3_TTS_1_7B_CUSTOMVOICE | QWEN3_TTS_1_7B_VOICEDESIGN => QWEN3_TTS_TOKENIZER_BYTES,
             _ => 0,
         }
+    }
+
+    /// Every weights file of the entry, in order, each a [`ModelSpec`] with its own size and
+    /// SHA-256. An entry with one file (all but the sharded checkpoints) lists just
+    /// [`spec`](Self::spec); a sharded checkpoint such as [`QWEN3_ASR_1_7B`] lists its safetensors
+    /// shards, the first of which is `spec` (what the engine loads the checkpoint from). Every
+    /// shard has the entry's id, so one [`Consent`](crate::Consent) covers them all and
+    /// [`download_parts`](crate::download::download_parts) fetches them together, checking each
+    /// hash. The files that are not weights (config, tokenizer) are not pinned: the engine
+    /// fetches them with the repo, at [`revision`](Self::revision). Since 0.5.6.
+    ///
+    /// ```no_run
+    /// use weirdnet_model::{Consent, ModelStore, download::download_parts, hw};
+    ///
+    /// let asr = hw::find(hw::QWEN3_ASR_1_7B).unwrap();
+    /// assert!(asr.is_sharded());
+    /// for shard in asr.files() {
+    ///     println!("{} {} bytes sha256 {}", shard.file, shard.size, shard.sha256.as_deref().unwrap());
+    /// }
+    /// // After showing the user what will be fetched: one consent, every shard checked.
+    /// let consent = Consent::given(&asr.spec);
+    /// download_parts(&ModelStore::from_env(), &asr.files(), &consent, &mut |_| true)?;
+    /// # Ok::<(), weirdnet_model::Error>(())
+    /// ```
+    pub fn files(&self) -> Vec<ModelSpec> {
+        let mut files = vec![self.spec.clone()];
+        files.extend(later_shards(&self.spec.id).iter().map(|&(file, size, sha256)| ModelSpec {
+            file: file.into(),
+            size,
+            sha256: Some(sha256.into()),
+            ..self.spec.clone()
+        }));
+        files
+    }
+
+    /// Whether the entry's weights are in more than one file ([`files`](Self::files)). Since 0.5.6.
+    pub fn is_sharded(&self) -> bool {
+        !later_shards(&self.spec.id).is_empty()
+    }
+
+    /// Bytes of all the weights files ([`files`](Self::files)): `spec.size` for an entry with one.
+    /// Since 0.5.6.
+    pub fn weights_bytes(&self) -> u64 {
+        self.spec.size + later_shards(&self.spec.id).iter().map(|s| s.1).sum::<u64>()
+    }
+
+    /// The Hugging Face commit the entry's sizes and hashes were read at, for the entries added
+    /// in 0.5.6 (an engine pins it, for example vLLM's `--revision`, so what it loads is what the
+    /// hashes describe). `None` for the entries from before, whose hashes pin the file itself.
+    /// Downloads here fetch `main` and check the pinned hashes, so a moved `main` fails the check
+    /// rather than loading other bytes. Since 0.5.6.
+    pub fn revision(&self) -> Option<&'static str> {
+        match self.spec.id.as_str() {
+            CAVELING_2_MINI => Some("ec4b4b4114cf8375abc1cf42d6c41971b778e2ba"),
+            QWEN3_ASR_1_7B => Some("7278e1e70fe206f11671096ffdd38061171dd6e5"),
+            WHISPER_LARGE_V3_TURBO => Some("41f01f3fe87f28c78e2fbf8b568835947dd65ed9"),
+            COHERE_TRANSCRIBE_03_2026 => Some("d552dadc2922ba6f6c1f994f8db904d52dcaf942"),
+            _ => None,
+        }
+    }
+
+    /// Arguments the entry needs on its engine's command line, in addition to the ones an app
+    /// sets for every model: `llama-server` arguments for a GGUF entry ([`is_gguf`](Self::is_gguf);
+    /// `-fa on --jinja` for [`CAVELING_2_MINI`]) and vLLM arguments for a checkpoint
+    /// (`--trust-remote-code` for [`COHERE_TRANSCRIBE_03_2026`], whose repo ships its own modeling
+    /// code). Append them to the launch's extra arguments, after the operator's own, never
+    /// instead of them. Empty for an entry that needs none. Since 0.5.6.
+    ///
+    /// ```
+    /// use weirdnet_model::hw;
+    ///
+    /// let cohere = hw::find(hw::COHERE_TRANSCRIBE_03_2026).unwrap();
+    /// let mut extra_args: Vec<String> = vec!["--max-model-len".into(), "4096".into()]; // the operator's own
+    /// extra_args.extend(cohere.engine_args().iter().map(|a| a.to_string()));
+    /// assert_eq!(extra_args, ["--max-model-len", "4096", "--trust-remote-code"]);
+    /// assert!(cohere.gated() && cohere.revision().is_some());
+    /// ```
+    pub fn engine_args(&self) -> &'static [&'static str] {
+        match self.spec.id.as_str() {
+            CAVELING_2_MINI => &["-fa", "on", "--jinja"],
+            COHERE_TRANSCRIBE_03_2026 => &["--trust-remote-code"],
+            _ => &[],
+        }
+    }
+
+    /// The context to launch the entry with when it needs more than an engine's default plan:
+    /// [`CAVELING_2_MINI`] runs at 346112 tokens (the same figure its footprint is sized at; the
+    /// 262144 default does not fit next to its weights). `None` when the default is right. Since
+    /// 0.5.6.
+    pub fn launch_context(&self) -> Option<u32> {
+        (self.spec.id == CAVELING_2_MINI).then_some(CAVELING_CONTEXT)
+    }
+
+    /// The number of layers to offload to the GPU when the entry should not use the default
+    /// (`99` for [`CAVELING_2_MINI`]: all of them). `None` when the default is right. Since 0.5.6.
+    pub fn launch_gpu_layers(&self) -> Option<u32> {
+        (self.spec.id == CAVELING_2_MINI).then_some(99)
+    }
+
+    /// Whether the Hub repo is gated: it needs the terms accepted on the Hub and a token on the
+    /// downloading node (`HF_TOKEN`, [`HfToken`](crate::HfToken)). [`download`](crate::download())
+    /// says so, without a request, when the store has none. [`COHERE_TRANSCRIBE_03_2026`] is.
+    /// Since 0.5.6.
+    pub fn gated(&self) -> bool {
+        self.spec.id == COHERE_TRANSCRIBE_03_2026
     }
 
     /// Whether the entry is a GGUF file llama.cpp runs (with its [`projector`](Self::projector)
@@ -133,11 +271,16 @@ impl CatalogEntry {
 
     /// The model's license as its card names it (an SPDX id such as `apache-2.0`, or
     /// [`speech::FISH_AUDIO_COMMUNITY`]), for the entries that record it: the speech-to-text and
-    /// text-to-speech models. `None` for the others. Since 0.5.5.
+    /// text-to-speech models and [`CAVELING_2_MINI`] (`apache-2.0`; `mit` for
+    /// [`WHISPER_LARGE_V3_TURBO`]). `None` for the others. Since 0.5.5.
     pub fn license(&self) -> Option<&'static str> {
         match self.spec.id.as_str() {
             FISH_AUDIO_DRAMA_3 => Some(speech::FISH_AUDIO_COMMUNITY),
+            WHISPER_LARGE_V3_TURBO => Some("mit"),
             VOXTRAL_MINI_3B
+            | CAVELING_2_MINI
+            | QWEN3_ASR_1_7B
+            | COHERE_TRANSCRIBE_03_2026
             | QWEN3_TTS_0_6B_CUSTOMVOICE
             | QWEN3_TTS_0_6B_BASE
             | QWEN3_TTS_1_7B_CUSTOMVOICE
@@ -221,8 +364,8 @@ impl CatalogEntry {
 
     /// The multimodal projector (llama.cpp `--mmproj`) the entry needs, pinned like the model
     /// file: the audio encoder for [`VOXTRAL_MINI_3B`], and the audio generator (codec, voices,
-    /// reference encoder) of each GGUF text-to-speech entry. `None` for text models and the
-    /// vLLM-Omni checkpoints.
+    /// reference encoder) of each GGUF text-to-speech entry, and the vision encoder of
+    /// [`CAVELING_2_MINI`] (Q8_0). `None` for the other text models and the checkpoints vLLM serves.
     /// Download it with the same consent gate as the model.
     pub fn projector(&self) -> Option<ModelSpec> {
         match self.spec.id.as_str() {
@@ -233,6 +376,14 @@ impl CatalogEntry {
                 "mmproj-Voxtral-Mini-3B-2507-Q8_0.gguf",
                 715_714_080,
                 "4f24c4ef3ce929d02ed9d1cfb050ae9a7365f057c0ddec0d489580982ebe0d02",
+            )),
+            CAVELING_2_MINI => Some(spec(
+                "caveling-2-mini-mmproj",
+                "Caveling 2 Mini vision encoder (Q8_0)",
+                "caveman-so/caveling-2-mini-GGUF",
+                "mmproj-Caveling-2-Mini-Q8_0.gguf",
+                345_911_360,
+                "ff510827b8f496f6e0755a374c74d8aee0ab5186d953e0e3a6d1fb17a98d3e9f",
             )),
             QWEN3_TTS_1_7B_BASE => Some(spec(
                 "qwen3-tts-1.7b-base-mmproj",
@@ -368,9 +519,10 @@ const DRAMA_3_LANGUAGES: [&str; 83] = [
 ];
 
 /// The tiered catalog: chat models smallest first, then the embedding model, then the
-/// speech-to-text model, then the text-to-speech models. Sizes and SHA-256 from the Hugging Face
-/// API (2026-11-19; Voxtral 2026-11-26; text to speech 2026-11-27); the Gemma 4 files are
-/// `weirdnet-model`'s own pinned entries.
+/// speech-to-text models, then the text-to-speech models. Sizes and SHA-256 from the Hugging Face
+/// API (2026-11-19; Voxtral 2026-11-26; text to speech 2026-11-27; Caveling 2 Mini and the vLLM
+/// speech-to-text checkpoints 2026-12-02); the Gemma 4 files are `weirdnet-model`'s own pinned
+/// entries.
 pub fn catalog() -> Vec<CatalogEntry> {
     let gemma = |id: &str| crate::catalog::find(id).expect("weirdnet-model ships Gemma 4");
     vec![
@@ -436,6 +588,29 @@ pub fn catalog() -> Vec<CatalogEntry> {
             49_152,
             8192,
         ),
+        // Caveling 2 Mini (caveman-so, Apache-2.0): Inkling 2 Mini with its attention layers
+        // fine-tuned, 26B with 3.4B active. Only 4 of its 24 layers attend over the whole context
+        // (the other 20 slide a 1024-token window, a fixed 84 MB per slot that the figure leaves
+        // out): 4 layers x 8 KV heads x (128 + 128) x 2 bytes, from the repo's `config.json`.
+        // Sized at the context it runs at (CAVELING_CONTEXT), with its vision projector. The
+        // Q4_K_M file is the one pinned: the repo also holds an NVFP4 file, a draft model
+        // (`dspark-`) for speculative decoding and an `imatrix.gguf`, none of them a chat model
+        // to pull by default.
+        chat(
+            spec(
+                CAVELING_2_MINI,
+                "Caveling 2 Mini (Q4_K_M)",
+                "caveman-so/caveling-2-mini-GGUF",
+                "Caveling-2-Mini-Q4_K_M.gguf",
+                18_398_579_616,
+                "aab63d16dac44b32f57d53aa1982e9f18f130b88b992c10539f24feee87cd254",
+            ),
+            "Q4_K_M",
+            26.0,
+            3.4,
+            16_384,
+            CAVELING_CONTEXT,
+        ),
         chat(
             spec(
                 "qwen3-30b-a3b",
@@ -500,6 +675,68 @@ pub fn catalog() -> Vec<CatalogEntry> {
             active_params_b: 4.7,
             kv_bytes_per_token: 122_880,
             context: 16_384,
+        },
+        // Speech to text on vLLM (checkpoints from the Hub, `vllm[audio]`; sizes, SHA-256 and the
+        // commit from the Hugging Face API, 2026-12-02). The context each is sized at is an
+        // assumption for the budget, like the speech entries'.
+        //
+        // Qwen3-ASR 1.7B (Apache-2.0): 2.35B parameters with its audio encoder; the 28-layer
+        // decoder keeps 8 KV heads x (128 + 128), from its `config.json`. Two shards.
+        CatalogEntry {
+            spec: spec(
+                QWEN3_ASR_1_7B,
+                "Qwen3-ASR 1.7B speech to text (BF16, vLLM)",
+                "Qwen/Qwen3-ASR-1.7B",
+                "model-00001-of-00002.safetensors",
+                4_220_320_824,
+                "a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6",
+            ),
+            purpose: Purpose::Transcribe,
+            quant: "BF16".into(),
+            params_b: 2.35,
+            active_params_b: 2.35,
+            kv_bytes_per_token: 28 * 8 * 256 * 2,
+            context: 8192,
+        },
+        // Whisper large-v3-turbo (OpenAI, MIT): 0.81B parameters, a 4-layer decoder of 20 heads x
+        // 64 (self-attention 4 x 20 x (64 + 64) x 2 bytes per token). Its cross-attention keeps
+        // 1500 encoder positions of the same size per request, counted as 1500 more positions
+        // on top of the 448 it decodes.
+        CatalogEntry {
+            spec: spec(
+                WHISPER_LARGE_V3_TURBO,
+                "Whisper large-v3-turbo speech to text (FP16, vLLM)",
+                "openai/whisper-large-v3-turbo",
+                "model.safetensors",
+                1_617_824_864,
+                "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+            ),
+            purpose: Purpose::Transcribe,
+            quant: "F16".into(),
+            params_b: 0.81,
+            active_params_b: 0.81,
+            kv_bytes_per_token: 4 * 20 * 128 * 2,
+            context: 448 + 1500,
+        },
+        // Cohere Transcribe 03-2026 (Apache-2.0; the repo is gated): 2.07B parameters, a
+        // Conformer encoder and a "lightweight" Transformer decoder whose dimensions are in
+        // the gated `config.json`, which this entry was not built from: its KV cost is
+        // sized like Qwen3-ASR's decoder (an upper bound for a lightweight one).
+        CatalogEntry {
+            spec: spec(
+                COHERE_TRANSCRIBE_03_2026,
+                "Cohere Transcribe 03-2026 speech to text (BF16, vLLM, gated)",
+                "CohereLabs/cohere-transcribe-03-2026",
+                "model.safetensors",
+                4_131_862_976,
+                "987bd3e141c7bfdb5a78f5db11397ee7737308357e6cc0a3f36a4979b158137a",
+            ),
+            purpose: Purpose::Transcribe,
+            quant: "BF16".into(),
+            params_b: 2.07,
+            active_params_b: 2.07,
+            kv_bytes_per_token: 28 * 8 * 256 * 2,
+            context: 4096,
         },
         // Text to speech (Apache-2.0 unless noted). KV per token from each config or GGUF header
         // (layers x KV heads x (key + value dim) x 2 bytes). Speech runs one utterance at a
@@ -648,10 +885,16 @@ pub fn by_purpose(purpose: Purpose) -> Vec<CatalogEntry> {
 }
 
 /// The speech-to-text model ([`Purpose::Transcribe`]) that fits `budget` with one request at
-/// a time, projector included, if any. [`plan`] never proposes one: transcription is optional,
-/// so an app adds it when it wants soundtracks turned into text.
+/// a time, projector included, if any: the largest GGUF entry (llama.cpp runs it, and
+/// [`download`](crate::download()) fetches it), as [`speaker`] does; the checkpoints vLLM serves
+/// (0.5.6) are for an app that runs vLLM and picks one itself ([`by_purpose`]). [`plan`] never
+/// proposes one: transcription is optional, so an app adds it when it wants soundtracks turned
+/// into text.
 pub fn transcriber(budget: &Budget) -> Option<CatalogEntry> {
-    by_purpose(Purpose::Transcribe).into_iter().filter(|e| e.footprint(1) <= budget.usable_bytes).max_by(|a, b| a.params_b.total_cmp(&b.params_b))
+    by_purpose(Purpose::Transcribe)
+        .into_iter()
+        .filter(|e| e.is_gguf() && e.footprint(1) <= budget.usable_bytes)
+        .max_by(|a, b| a.params_b.total_cmp(&b.params_b))
 }
 
 /// A text-to-speech model ([`Purpose::Speak`]) that fits `budget` with one request at a time,
@@ -680,6 +923,13 @@ pub fn restricted_license(spec: &ModelSpec) -> Option<&'static str> {
                 || e.license_repos().iter().any(|r| r.eq_ignore_ascii_case(&spec.repo))
         })
         .and_then(|e| e.license())
+}
+
+/// Whether downloading `spec` needs a token: it is the file of a gated catalog entry
+/// ([`CatalogEntry::gated`]) by id, or comes from its repo. [`download`](crate::download())
+/// refuses such a file, before any request, when the store has no token. Since 0.5.6.
+pub fn gated(spec: &ModelSpec) -> bool {
+    catalog().iter().filter(|e| e.gated()).any(|e| e.spec.id == spec.id || e.spec.repo.eq_ignore_ascii_case(&spec.repo))
 }
 
 /// The catalog entry with this id.
@@ -813,7 +1063,7 @@ mod tests {
 
     #[test]
     fn the_catalog_has_a_pinned_speech_to_text_model() {
-        let stt = by_purpose(Purpose::Transcribe);
+        let stt: Vec<_> = by_purpose(Purpose::Transcribe).into_iter().filter(CatalogEntry::is_gguf).collect();
         assert_eq!(stt.len(), 1);
         let v = &stt[0];
         assert_eq!((v.id(), v.quant.as_str(), v.context), (VOXTRAL_MINI_3B, "Q4_K_M", 16_384));
@@ -830,7 +1080,7 @@ mod tests {
         // The projector counts in the footprint; text models have none.
         let without = (v.spec.size + v.kv_bytes_per_token * 16_384) * 11 / 10;
         assert!(v.footprint(1) > without);
-        assert!(catalog().iter().filter(|e| !e.transcribes() && !e.speaks()).all(|e| e.projector().is_none()));
+        assert!(catalog().iter().filter(|e| !e.transcribes() && !e.speaks() && e.id() != CAVELING_2_MINI).all(|e| e.projector().is_none()));
         // Catalog ids stay unique.
         let mut ids: Vec<_> = catalog().iter().map(|e| e.id().to_string()).collect();
         ids.sort();
@@ -945,5 +1195,146 @@ mod tests {
         for e in catalog().iter().filter(|e| e.spec.id != FISH_AUDIO_DRAMA_3) {
             assert_eq!(restricted_license(&e.spec), None, "{}", e.id());
         }
+    }
+
+    fn is_sha256(h: &Option<String>) -> bool {
+        h.as_deref().is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+    }
+
+    #[test]
+    fn caveling_is_a_pinned_chat_model_with_a_vision_projector() {
+        let e = find(CAVELING_2_MINI).expect("in the catalog");
+        assert_eq!((e.purpose, e.quant.as_str(), e.params_b, e.active_params_b), (Purpose::Chat, "Q4_K_M", 26.0, 3.4));
+        assert!(e.is_gguf() && !e.speaks() && !e.transcribes() && !e.restricted() && !e.gated() && !e.is_sharded());
+        assert_eq!(e.spec.repo, "caveman-so/caveling-2-mini-GGUF");
+        // The Q4_K_M file, never the repo's NVFP4 file, its draft model or its importance matrix.
+        assert_eq!((e.spec.file.as_str(), e.spec.size), ("Caveling-2-Mini-Q4_K_M.gguf", 18_398_579_616));
+        assert!(!e.spec.file.to_ascii_lowercase().contains("dspark") && !e.spec.file.starts_with("imatrix"));
+        assert!(is_sha256(&e.spec.sha256));
+        let p = e.projector().expect("vision encoder");
+        assert_eq!((p.repo.as_str(), p.file.as_str(), p.size), (e.spec.repo.as_str(), "mmproj-Caveling-2-Mini-Q8_0.gguf", 345_911_360));
+        assert!(is_sha256(&p.sha256));
+        assert_eq!(e.license(), Some("apache-2.0"));
+        assert_eq!(e.revision(), Some("ec4b4b4114cf8375abc1cf42d6c41971b778e2ba"));
+        // llama-server's own arguments, the context and layers it runs with.
+        assert_eq!(e.engine_args(), ["-fa", "on", "--jinja"]);
+        assert_eq!((e.launch_context(), e.launch_gpu_layers()), (Some(346_112), Some(99)));
+        assert_eq!(e.context, 346_112);
+        // 4 full-attention layers x 8 KV heads x (128 + 128) x 2 bytes, over the whole context.
+        assert_eq!(e.kv_bytes_per_token, 4 * 8 * 256 * 2);
+        let kv = e.kv_bytes_per_token * 346_112;
+        let want = (e.spec.size + p.size + kv) * 11 / 10;
+        assert!(e.footprint(1).abs_diff(want) < 16, "{} vs {want}", e.footprint(1));
+        // The entries from before carry no launch values.
+        let gemma = find(crate::catalog::GEMMA_4_E4B).unwrap();
+        assert!(
+            gemma.engine_args().is_empty() && gemma.launch_context().is_none() && gemma.launch_gpu_layers().is_none() && gemma.revision().is_none()
+        );
+    }
+
+    #[test]
+    fn caveling_never_changes_what_a_plan_picks() {
+        // Not on a CPU box with plenty of memory, nor on a big GPU: a bigger model fits first.
+        for (gpus, ram) in [(Vec::new(), 62), (Vec::new(), 256), (parse_nvidia_smi("NVIDIA GB10, [N/A], 12.1, 580.95.05", 128 * GIB), 128)] {
+            let hw = box_with(gpus, ram);
+            let p = plan(&hw, budget(&hw, None, None));
+            assert_ne!(p.main.unwrap().id(), CAVELING_2_MINI);
+        }
+    }
+
+    #[test]
+    fn the_vllm_transcribers_are_pinned_from_the_hub() {
+        let want = [
+            (QWEN3_ASR_1_7B, "Qwen/Qwen3-ASR-1.7B", "apache-2.0", 2, 4_220_320_824 + 478_200_688, "7278e1e70fe206f11671096ffdd38061171dd6e5"),
+            (WHISPER_LARGE_V3_TURBO, "openai/whisper-large-v3-turbo", "mit", 1, 1_617_824_864, "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"),
+            (
+                COHERE_TRANSCRIBE_03_2026,
+                "CohereLabs/cohere-transcribe-03-2026",
+                "apache-2.0",
+                1,
+                4_131_862_976,
+                "d552dadc2922ba6f6c1f994f8db904d52dcaf942",
+            ),
+        ];
+        for (id, repo, license, shards, bytes, rev) in want {
+            let e = find(id).unwrap_or_else(|| panic!("{id} in the catalog"));
+            assert_eq!((e.purpose, e.is_gguf(), e.spec.repo.as_str(), e.license()), (Purpose::Transcribe, false, repo, Some(license)), "{id}");
+            assert!(e.transcribes() && !e.restricted() && e.projector().is_none(), "{id}");
+            assert_eq!((e.files().len(), e.weights_bytes(), e.revision()), (shards, bytes, Some(rev)), "{id}");
+            assert!(e.files().iter().all(|f| is_sha256(&f.sha256) && f.id == id && f.repo == repo), "{id}");
+            assert_eq!(e.files()[0], e.spec, "{id}: the first file is the spec");
+            // Weights and KV, plus 10% for buffers.
+            let kv = e.kv_bytes_per_token * e.context as u64;
+            assert!(e.footprint(1).abs_diff((bytes + kv) * 11 / 10) < 16, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_sharded_entry_lists_every_shard_with_its_own_hash() {
+        let e = find(QWEN3_ASR_1_7B).unwrap();
+        assert!(e.is_sharded());
+        let files = e.files();
+        let names: Vec<_> = files.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(names, ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]);
+        assert_eq!(files[0].sha256.as_deref(), Some("a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6"));
+        assert_eq!(files[1].sha256.as_deref(), Some("6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc"));
+        assert_ne!(files[0].sha256, files[1].sha256);
+        assert_eq!(files.iter().map(|f| f.size).sum::<u64>(), e.weights_bytes());
+        assert_eq!(files[1].size, 478_200_688);
+        // One consent covers every shard (the id is the entry's), and the store keeps them apart.
+        let consent = crate::Consent::given(&e.spec);
+        let store = crate::ModelStore::new(std::path::Path::new("/nonexistent-store"));
+        for f in &files {
+            assert_eq!(f.id, e.spec.id);
+            assert_eq!(crate::Consent::given(f), consent);
+        }
+        assert_ne!(store.path(&files[0]), store.path(&files[1]));
+        // Every other entry is one file, and weights_bytes is the spec's size.
+        for o in catalog().iter().filter(|o| o.id() != QWEN3_ASR_1_7B) {
+            assert!(!o.is_sharded(), "{}", o.id());
+            assert_eq!(o.files(), vec![o.spec.clone()], "{}", o.id());
+            assert_eq!(o.weights_bytes(), o.spec.size, "{}", o.id());
+        }
+    }
+
+    #[test]
+    fn engine_args_are_separate_per_entry() {
+        let args = |id| find(id).unwrap().engine_args();
+        assert_eq!(args(COHERE_TRANSCRIBE_03_2026), ["--trust-remote-code"]);
+        assert!(args(QWEN3_ASR_1_7B).is_empty() && args(WHISPER_LARGE_V3_TURBO).is_empty() && args(VOXTRAL_MINI_3B).is_empty());
+        let with: Vec<_> = catalog().into_iter().filter(|e| !e.engine_args().is_empty()).map(|e| e.id().to_string()).collect();
+        assert_eq!(with, [CAVELING_2_MINI, COHERE_TRANSCRIBE_03_2026]);
+    }
+
+    #[test]
+    fn only_cohere_is_gated_and_nothing_here_is_restricted() {
+        let gated_ids: Vec<_> = catalog().into_iter().filter(|e| e.gated()).map(|e| e.id().to_string()).collect();
+        assert_eq!(gated_ids, [COHERE_TRANSCRIBE_03_2026]);
+        let cohere = find(COHERE_TRANSCRIBE_03_2026).unwrap();
+        assert!(gated(&cohere.spec));
+        let other_file = ModelSpec { id: "x".into(), file: "tokenizer.model".into(), ..cohere.spec.clone() };
+        assert!(gated(&other_file), "another file of the gated repo");
+        assert!(!gated(&find(WHISPER_LARGE_V3_TURBO).unwrap().spec));
+        for id in [CAVELING_2_MINI, QWEN3_ASR_1_7B, WHISPER_LARGE_V3_TURBO, COHERE_TRANSCRIBE_03_2026] {
+            assert!(!find(id).unwrap().restricted(), "{id}");
+            assert_eq!(restricted_license(&find(id).unwrap().spec), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_transcriber_stays_a_gguf_llama_cpp_runs() {
+        for gib in [4, 8, 16, 62, 256] {
+            let hw = box_with(Vec::new(), gib);
+            let t = transcriber(&budget(&hw, None, None));
+            if let Some(t) = t {
+                assert!(t.is_gguf() && t.id() == VOXTRAL_MINI_3B, "{gib} GiB: {}", t.id());
+            }
+        }
+        // A budget that holds Whisper but not Voxtral gets none: llama.cpp cannot run it.
+        let small = find(VOXTRAL_MINI_3B).unwrap().footprint(1) - 1;
+        let budget = Budget { pool_bytes: small, reserve_bytes: 0, usable_bytes: small };
+        assert!(find(WHISPER_LARGE_V3_TURBO).unwrap().footprint(1) <= small);
+        assert_eq!(transcriber(&budget), None);
+        assert_eq!(by_purpose(Purpose::Transcribe).len(), 4);
     }
 }
