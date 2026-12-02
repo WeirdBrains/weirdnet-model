@@ -2,6 +2,24 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-12-02: catalog: Caveling 2 Mini, vLLM speech-to-text, sharded entries, engine arguments
+
+What changed (`75b494b` on main, for release 0.5.6; see [CHANGELOG.md](CHANGELOG.md) `Unreleased`), requested for Michael by llm fu (Caveling 2 Mini) and llm dev (speech-to-text):
+
+- Catalog entries: `caveling-2-mini` (chat; [caveman-so/caveling-2-mini-GGUF](https://huggingface.co/caveman-so/caveling-2-mini-GGUF), the Q4_K_M file with the pinned Q8_0 vision projector, Apache-2.0), `qwen3-asr-1.7b` ([Qwen/Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B), two shards, Apache-2.0), `whisper-large-v3-turbo` ([openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo), MIT) and `cohere-transcribe-03-2026` ([CohereLabs/cohere-transcribe-03-2026](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026), gated, Apache-2.0). Sizes, SHA-256 and the Hub commits from the Hugging Face API on 2026-12-02; they match llm dev's note.
+- Sharded entries: `CatalogEntry::files()` lists every weights file as a `ModelSpec` with its own size and SHA-256 (the first is `spec`; all share the entry's id so one `Consent` covers `download_parts`); `is_sharded`, `weights_bytes`; `footprint` counts every shard. Existing entries are one file and unchanged.
+- Engine arguments: `CatalogEntry::engine_args()` (`--trust-remote-code` for Cohere Transcribe, `-fa on --jinja` for Caveling 2 Mini), `launch_context()` (346112) and `launch_gpu_layers()` (99) for Caveling, `revision()` (the Hub commit, for vLLM's `--revision`), `gated()` and `hw::gated`; `download` refuses a gated entry's files without a token before any request. All are methods keyed by id, so `CatalogEntry` and `Purpose` did not change shape.
+- `hf::parse_files` leaves out `dspark-` drafters and `imatrix` files (the smallest GGUF in the Caveling repo is the 386 MiB drafter, which a pull chose over the model); `quant_of` knows `NVFP4`.
+- `hw::transcriber` picks among the GGUF entries only, so llama.cpp callers never get a vLLM checkpoint.
+
+Checks run: fmt; clippy `-D warnings` default, `--no-default-features` and `llama,agent`; tests default, `--no-default-features`, `agent` and `llama,agent` (130 pass); `cargo doc -D warnings` with `llama,agent`; `cargo semver-checks` against 0.5.5 with `agent` and with `llama,agent` (no semver update required); weirdnet-backends 0.4.14 builds and its tests pass against this change (a scratch-only path patch, not committed).
+
+Not tested: `--all-features` (the `metal` and `vulkan` features need platform SDKs this Linux box lacks; CI covers `cpu-dispatch`); any real download or load of the new models (the mock hub covers downloads); the Caveling KV figure (computed from the model's `config.json`: 4 full-attention layers, not measured), and Cohere Transcribe's (its `config.json` is gated, so it is sized like Qwen3-ASR's decoder, an upper bound).
+
+Left out: `fishaudio/s2-pro`. Its card says SGLang serves it and its license is the [Fish Audio Research License](https://huggingface.co/fishaudio/s2-pro/blob/main/LICENSE.md) (research and non-commercial; commercial use needs a separate license), a different license from Drama 3's, and no engine here serves it, so a speech profile would be a guess. A Qwen3-TTS Base entry already exists twice (`qwen3-tts-0.6b-base` for vLLM-Omni, `qwen3-tts-1.7b-base` as a GGUF).
+
+What's left and next: the Ymir release that reads `files()`, `engine_args()` and `launch_context()` from the catalog; the site's model page for the new version.
+
 ## 2026-11-27: release 0.5.5
 
 What changed: release `v0.5.5` (tag [v0.5.5](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.5.5), the `release: v0.5.5` commit right after this entry). It ships text to speech (`e0dbe7e`, entry below: `Purpose::Speak`, eight speech catalog entries with cited speech profiles, restricted-license downloads, speech detection from GGUF headers, video limits to the agent) to [crates.io](https://crates.io/crates/weirdnet-model/0.5.5); docs at [docs.rs](https://docs.rs/weirdnet-model/0.5.5). The `agent` feature now needs [weirdnet-agent](https://crates.io/crates/weirdnet-agent) 0.5.11.
