@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-02
+
 ### Added
 
 - Catalog entries `caveling-2-mini` (Caveling 2 Mini, the Q4_K_M GGUF with its Q8_0 vision projector, Apache-2.0), and the speech-to-text checkpoints `qwen3-asr-1.7b` (two shards, Apache-2.0), `whisper-large-v3-turbo` (MIT) and `cohere-transcribe-03-2026` (gated, Apache-2.0), with `hw` constants `CAVELING_2_MINI`, `QWEN3_ASR_1_7B`, `WHISPER_LARGE_V3_TURBO` and `COHERE_TRANSCRIBE_03_2026`.
