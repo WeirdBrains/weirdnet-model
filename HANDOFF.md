@@ -2,6 +2,27 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-12-02: catalog: Inkling 2 Mini, Qwen3-VL 8B, Qwen3.8 27B NVFP4
+
+What changed (`59fd260` on main, for release 0.5.7; see [CHANGELOG.md](CHANGELOG.md) `Unreleased`), requested for Michael by llm fu ("add inkling 2 mini as well and check for other models that we've been picking with our agents"):
+
+- `inkling-2-mini` (chat; [ggml-org/Inkling-2-Mini-GGUF](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF), the IQ4_NL file with the pinned Q8_0 vision projector, Apache-2.0). It has the launch values of `caveling-2-mini` (context 346112, 99 GPU layers, `-fa on --jinja`). Its file and projector hashes are the ones the Hub lists and the ones of the files the Ymir nodes run (checked by hashing the installed files).
+- `qwen3-vl-8b` ([Qwen/Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct), four shards, Apache-2.0) and `qwen3.8-27b-nvfp4` ([RadixArk/Qwen3.8-27B-NVFP4](https://huggingface.co/RadixArk/Qwen3.8-27B-NVFP4), three shards, Apache-2.0): vLLM checkpoints that agents run on the Ymir nodes. Sizes, SHA-256 and the Hub commits come from the Hugging Face API on 2026-12-02, and the commits are the snapshots the nodes hold. They are chat entries with `is_gguf()` false, so `hw::plan` now filters to GGUF chat models (no change for the existing entries) and an app that runs vLLM picks one through `hw::by_purpose`.
+- Fix: the KV cache of `caveling-2-mini` (and so of Inkling 2 Mini, which has the same shape) is eight full-context layer caches per token, not four. The 0.5.6 figure counted layers 5, 11, 17 and 23 once; layers 11 and 17 are in the looped core, which keeps a cache for each of its three passes (the card says so, and the Ymir KV planner counts each pass). `footprint` for Caveling grows by about 6 GiB at 346112 tokens.
+
+Survey of what the agents run against the catalog (the Ymir nodes' configs and model stores, the benchmark and live-test notes, the Ymir docs):
+
+- In the catalog already: `caveling-2-mini`, `qwen3-asr-1.7b`, `voxcpm2`, `kokoro-82m`, `qwen3-embedding-0.6b`, `qwen3-14b`, `gemma-4-e2b`, `gemma-4-e4b`.
+- Added here: `inkling-2-mini`, `qwen3-vl-8b`, `qwen3.8-27b-nvfp4`.
+- Not added: `qwen3.6-35b-a3b` (the nodes run a Q4_K_M GGUF of 20,542,732,576 bytes with a Q8_0 projector that matches no file in unsloth's, bartowski's or any other Hub repo's listing, so its size, hash and revision cannot be verified from the Hub); `minimax-m2.5` (NVIDIA NVFP4, about 200 GiB pooled over two nodes with Ray, under the NVIDIA Open Model License; one catalog entry sizes one node); the gemma 4 E4B Q4_K_M file the nodes run as the stand-in (the catalog's Gemma 4 E4B is the Q4_0 file it pins itself); `qwen2.5-0.5b` (a fine-tuning test model); the NVFP4 checkpoints in the Hub cache that no node config uses, and a Qwen3.5 9B DeepSeek-V4-Pro distill GGUF that sits in a model directory with no config entry.
+- `inkling-2-mini-training` is not touched.
+
+Checks run: fmt; clippy `-D warnings` default, `--no-default-features` and `llama,agent`; tests default (132), `--no-default-features` (123), `agent` and `llama,agent` (131); `cargo doc -D warnings` with `llama,agent`; `cargo semver-checks` against 0.5.6 with `agent` and with `llama,agent`.
+
+Not tested: `--all-features` (the `metal` and `vulkan` features need platform SDKs this Linux box lacks; CI covers `cpu-dispatch`); any real download or load of the new entries (the mock hub covers downloads); the KV figures of the two vLLM entries (computed from each model's `config.json`; Qwen3.8 27B's linear-attention layers keep a fixed state per request that the figure leaves out); that vLLM serves `qwen3.8-27b-nvfp4` on any GPU other than the Blackwell parts its card names.
+
+What's left and next: the Ymir release that reads these entries; the site's model page for the new version.
+
 ## 2026-12-02: release 0.5.6
 
 What changed: release `v0.5.6` (tag [v0.5.6](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.5.6), the `release: v0.5.6` commit right after this entry). It ships the catalog work below (`75b494b`) to [crates.io](https://crates.io/crates/weirdnet-model/0.5.6); docs at [docs.rs](https://docs.rs/weirdnet-model/0.5.6).
