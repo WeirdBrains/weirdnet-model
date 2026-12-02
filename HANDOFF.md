@@ -2,6 +2,18 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-12-02: release 0.5.7
+
+What changed: release `v0.5.7` (tag [v0.5.7](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.5.7), the `release: v0.5.7` commit right after this entry). It ships the catalog work below (`59fd260`) to [crates.io](https://crates.io/crates/weirdnet-model/0.5.7); docs at [docs.rs](https://docs.rs/weirdnet-model/0.5.7).
+
+Release approval: m3talsmith approved patch releases without asking ("Don't ask about publishing").
+
+Checks run: CI green on `814846f` (Linux check and cpu-dispatch, macOS, Windows); `cargo semver-checks` against 0.5.6 with `agent` and with `llama,agent` (no semver update required); the release script's checks from [release.toml](release.toml), then `cargo publish`.
+
+Not tested: as in the entry below.
+
+What's left and next: as in the entry below.
+
 ## 2026-12-02: catalog: Inkling 2 Mini, Qwen3-VL 8B, Qwen3.8 27B NVFP4
 
 What changed (`59fd260` on main, for release 0.5.7; see [CHANGELOG.md](CHANGELOG.md) `Unreleased`), requested for Michael by llm fu ("add inkling 2 mini as well and check for other models that we've been picking with our agents"):
