@@ -23,9 +23,10 @@ mod sizing;
 
 pub use detect::{Accel, Gpu, Hardware, detect, parse_meminfo_total, parse_nvidia_smi};
 pub use sizing::{
-    Budget, CAVELING_2_MINI, COHERE_TRANSCRIBE_03_2026, CatalogEntry, FISH_AUDIO_DRAMA_3, KOKORO_82M, Plan, Purpose, QWEN3_ASR_1_7B,
-    QWEN3_TTS_0_6B_BASE, QWEN3_TTS_0_6B_CUSTOMVOICE, QWEN3_TTS_1_7B_BASE, QWEN3_TTS_1_7B_CUSTOMVOICE, QWEN3_TTS_1_7B_VOICEDESIGN, VOXCPM2,
-    VOXTRAL_MINI_3B, WHISPER_LARGE_V3_TURBO, budget, by_purpose, catalog, find, gated, plan, restricted_license, speaker, transcriber,
+    Budget, CAVELING_2_MINI, COHERE_TRANSCRIBE_03_2026, CatalogEntry, FISH_AUDIO_DRAMA_3, INKLING_2_MINI, KOKORO_82M, Plan, Purpose,
+    QWEN3_8_27B_NVFP4, QWEN3_ASR_1_7B, QWEN3_TTS_0_6B_BASE, QWEN3_TTS_0_6B_CUSTOMVOICE, QWEN3_TTS_1_7B_BASE, QWEN3_TTS_1_7B_CUSTOMVOICE,
+    QWEN3_TTS_1_7B_VOICEDESIGN, QWEN3_VL_8B, VOXCPM2, VOXTRAL_MINI_3B, WHISPER_LARGE_V3_TURBO, budget, by_purpose, catalog, find, gated, plan,
+    restricted_license, speaker, transcriber,
 };
 
 /// 1 GiB.

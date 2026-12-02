@@ -141,6 +141,27 @@ a context of 346112 tokens (`launch_context()`, the figure its `footprint` is si
 `launch_gpu_layers()` of 99 and `engine_args()` of `-fa on --jinja`. `hw::plan` still prefers
 the larger Qwen3 models that fit.
 
+`inkling-2-mini` (`hw::INKLING_2_MINI`, since 0.5.7) is the model Caveling 2 Mini is fine-tuned
+from: [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) from Thinking
+Machines (Apache-2.0), as [ggml-org's GGUF](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF).
+It has the same shape and the same launch values (346112 tokens, 99 layers, `-fa on --jinja`),
+pins the IQ4_NL file (17.6 GB; the repo also holds BF16, Q8_0 and NVFP4 files and an importance
+matrix) and the Q8_0 vision projector. Both entries size the KV cache at eight full-context layer
+caches (four attention layers, two of them in the looped core, which keeps a cache for each of
+its three passes), so their `footprint` is larger than 0.5.6's for Caveling.
+
+### Chat checkpoints for vLLM
+
+Two chat entries are Hugging Face checkpoints that vLLM serves, not GGUF files
+(`CatalogEntry::is_gguf()` is false): `qwen3-vl-8b` (`hw::QWEN3_VL_8B`, four shards) is
+[Qwen3-VL 8B Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct) (Apache-2.0; text,
+images and video), and `qwen3.8-27b-nvfp4` (`hw::QWEN3_8_27B_NVFP4`, three shards) is
+[RadixArk's NVFP4 quantization of Qwen3.8 27B](https://huggingface.co/RadixArk/Qwen3.8-27B-NVFP4)
+(Apache-2.0; its card names SGLang and NVIDIA Blackwell GPUs). Like the speech-to-text
+checkpoints they list every shard in `files()` with its own hash and carry the Hub commit in
+`revision()`, and `hw::plan` never picks them: it proposes GGUF models only, and an app that
+runs vLLM chooses one with `hw::by_purpose(Purpose::Chat)`.
+
 ## Text to speech
 
 The `speak` role (`Purpose::Speak`) is text in, audio out. Each entry has a `SpeechProfile`

@@ -81,6 +81,17 @@ pub const FISH_AUDIO_DRAMA_3: &str = "fish-audio-drama-3";
 /// Q4_K_M GGUF with its Q8_0 vision projector ([`CatalogEntry::projector`]) for llama.cpp. Since 0.5.6.
 pub const CAVELING_2_MINI: &str = "caveling-2-mini";
 
+/// Inkling 2 Mini: Thinking Machines' base model of [`CAVELING_2_MINI`] (a looped mixture of
+/// experts, 26B with 3.4B active, text and vision, Apache-2.0), as ggml-org's IQ4_NL GGUF with its
+/// Q8_0 vision projector ([`CatalogEntry::projector`]) for llama.cpp. Since 0.5.7.
+pub const INKLING_2_MINI: &str = "inkling-2-mini";
+/// Qwen3-VL 8B Instruct (Qwen, Apache-2.0): text, images and video, as the Hugging Face checkpoint
+/// (four shards, [`CatalogEntry::files`]) for vLLM. Since 0.5.7.
+pub const QWEN3_VL_8B: &str = "qwen3-vl-8b";
+/// Qwen3.8 27B in NVFP4 (RadixArk's quantization of Qwen's model, Apache-2.0): a dense multimodal
+/// checkpoint (three shards) for vLLM on NVIDIA Blackwell GPUs. Since 0.5.7.
+pub const QWEN3_8_27B_NVFP4: &str = "qwen3.8-27b-nvfp4";
+
 /// Speech-to-text entries ([`Purpose::Transcribe`]) that vLLM serves (the Hugging Face checkpoint,
 /// not a GGUF; install `vllm[audio]`). Since 0.5.6.
 ///
@@ -94,9 +105,16 @@ pub const WHISPER_LARGE_V3_TURBO: &str = "whisper-large-v3-turbo";
 /// vLLM needs `--trust-remote-code` ([`CatalogEntry::engine_args`]).
 pub const COHERE_TRANSCRIBE_03_2026: &str = "cohere-transcribe-03-2026";
 
-/// The context [`CAVELING_2_MINI`] is sized and launched at (the 262144 an engine's default
-/// plan assumes does not leave room for its KV cache next to the weights on one node).
+/// The context [`CAVELING_2_MINI`] and [`INKLING_2_MINI`] are sized and launched at (the 262144 an
+/// engine's default plan assumes does not leave room for their KV cache next to the weights on one
+/// node).
 const CAVELING_CONTEXT: u32 = 346_112;
+/// KV cache bytes per token of Inkling 2 Mini and its fine-tune Caveling 2 Mini, at f16. Four of
+/// the 24 layers attend over the whole context (5, 11, 17 and 23), and layers 6 to 17 run three
+/// passes that each keep their own cache, so layers 11 and 17 count three times each: 8 layer
+/// caches x 8 KV heads x (128 + 128) x 2 bytes. From `config.json` (`local_layer_ids`,
+/// `loop_config`) and the GGUF card's note that each pass keeps its own KV.
+const LOOPED_MINI_KV_BYTES: u64 = 8 * 8 * 256 * 2;
 
 /// Bytes of Qwen3-TTS's speech tokenizer (`speech_tokenizer/model.safetensors`, the same file in
 /// every Qwen3-TTS repo), which vLLM-Omni loads next to the checkpoint.
@@ -111,6 +129,15 @@ type Shard = (&'static str, u64, &'static str);
 fn later_shards(id: &str) -> &'static [Shard] {
     match id {
         QWEN3_ASR_1_7B => &[("model-00002-of-00002.safetensors", 478_200_688, "6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc")],
+        QWEN3_VL_8B => &[
+            ("model-00002-of-00004.safetensors", 4_915_962_496, "8be88fb5501e4d5719a6d4cc212e6a13480330e74f3e8c77daa1a68f199106b5"),
+            ("model-00003-of-00004.safetensors", 4_999_831_048, "83de00eafe6e0d57ccd009dbcf71c9974d74df2f016c27afb7e95aafd16b2192"),
+            ("model-00004-of-00004.safetensors", 2_716_270_024, "0a88b98e9f96270973f567e6a2c103ede6ccdf915ca3075e21c755604d0377a5"),
+        ],
+        QWEN3_8_27B_NVFP4 => &[
+            ("model-00002-of-00003.safetensors", 9_985_757_064, "db6146a5464fb0a891181b93c81593f0ca65c602eb14120a1c2b1b09bca11f85"),
+            ("model-00003-of-00003.safetensors", 1_970_287_672, "d3cfb92742e30c8b46564665791dbe0a86ed64cfc02b1275081530793c0c9581"),
+        ],
         _ => &[],
     }
 }
@@ -196,13 +223,16 @@ impl CatalogEntry {
     }
 
     /// The Hugging Face commit the entry's sizes and hashes were read at, for the entries added
-    /// in 0.5.6 (an engine pins it, for example vLLM's `--revision`, so what it loads is what the
+    /// in 0.5.6 and 0.5.7 (an engine pins it, for example vLLM's `--revision`, so what it loads is what the
     /// hashes describe). `None` for the entries from before, whose hashes pin the file itself.
     /// Downloads here fetch `main` and check the pinned hashes, so a moved `main` fails the check
     /// rather than loading other bytes. Since 0.5.6.
     pub fn revision(&self) -> Option<&'static str> {
         match self.spec.id.as_str() {
             CAVELING_2_MINI => Some("ec4b4b4114cf8375abc1cf42d6c41971b778e2ba"),
+            INKLING_2_MINI => Some("0bdc580634ceac4c4d921f452777bf44228de9af"),
+            QWEN3_VL_8B => Some("0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"),
+            QWEN3_8_27B_NVFP4 => Some("319f741cce68d7914884900c138a1fbb70a42f30"),
             QWEN3_ASR_1_7B => Some("7278e1e70fe206f11671096ffdd38061171dd6e5"),
             WHISPER_LARGE_V3_TURBO => Some("41f01f3fe87f28c78e2fbf8b568835947dd65ed9"),
             COHERE_TRANSCRIBE_03_2026 => Some("d552dadc2922ba6f6c1f994f8db904d52dcaf942"),
@@ -212,7 +242,7 @@ impl CatalogEntry {
 
     /// Arguments the entry needs on its engine's command line, in addition to the ones an app
     /// sets for every model: `llama-server` arguments for a GGUF entry ([`is_gguf`](Self::is_gguf);
-    /// `-fa on --jinja` for [`CAVELING_2_MINI`]) and vLLM arguments for a checkpoint
+    /// `-fa on --jinja` for [`CAVELING_2_MINI`] and [`INKLING_2_MINI`]) and vLLM arguments for a checkpoint
     /// (`--trust-remote-code` for [`COHERE_TRANSCRIBE_03_2026`], whose repo ships its own modeling
     /// code). Append them to the launch's extra arguments, after the operator's own, never
     /// instead of them. Empty for an entry that needs none. Since 0.5.6.
@@ -228,24 +258,25 @@ impl CatalogEntry {
     /// ```
     pub fn engine_args(&self) -> &'static [&'static str] {
         match self.spec.id.as_str() {
-            CAVELING_2_MINI => &["-fa", "on", "--jinja"],
+            CAVELING_2_MINI | INKLING_2_MINI => &["-fa", "on", "--jinja"],
             COHERE_TRANSCRIBE_03_2026 => &["--trust-remote-code"],
             _ => &[],
         }
     }
 
     /// The context to launch the entry with when it needs more than an engine's default plan:
-    /// [`CAVELING_2_MINI`] runs at 346112 tokens (the same figure its footprint is sized at; the
-    /// 262144 default does not fit next to its weights). `None` when the default is right. Since
-    /// 0.5.6.
+    /// [`CAVELING_2_MINI`] and (since 0.5.7) [`INKLING_2_MINI`] run at 346112 tokens (the same
+    /// figure their footprint is sized at; the 262144 default does not fit next to their weights).
+    /// `None` when the default is right. Since 0.5.6.
     pub fn launch_context(&self) -> Option<u32> {
-        (self.spec.id == CAVELING_2_MINI).then_some(CAVELING_CONTEXT)
+        matches!(self.spec.id.as_str(), CAVELING_2_MINI | INKLING_2_MINI).then_some(CAVELING_CONTEXT)
     }
 
     /// The number of layers to offload to the GPU when the entry should not use the default
-    /// (`99` for [`CAVELING_2_MINI`]: all of them). `None` when the default is right. Since 0.5.6.
+    /// (`99` for [`CAVELING_2_MINI`] and [`INKLING_2_MINI`]: all of them). `None` when the default
+    /// is right. Since 0.5.6.
     pub fn launch_gpu_layers(&self) -> Option<u32> {
-        (self.spec.id == CAVELING_2_MINI).then_some(99)
+        matches!(self.spec.id.as_str(), CAVELING_2_MINI | INKLING_2_MINI).then_some(99)
     }
 
     /// Whether the Hub repo is gated: it needs the terms accepted on the Hub and a token on the
@@ -271,7 +302,8 @@ impl CatalogEntry {
 
     /// The model's license as its card names it (an SPDX id such as `apache-2.0`, or
     /// [`speech::FISH_AUDIO_COMMUNITY`]), for the entries that record it: the speech-to-text and
-    /// text-to-speech models and [`CAVELING_2_MINI`] (`apache-2.0`; `mit` for
+    /// text-to-speech models, [`CAVELING_2_MINI`], and (since 0.5.7)
+    /// [`INKLING_2_MINI`], [`QWEN3_VL_8B`] and [`QWEN3_8_27B_NVFP4`] (`apache-2.0`; `mit` for
     /// [`WHISPER_LARGE_V3_TURBO`]). `None` for the others. Since 0.5.5.
     pub fn license(&self) -> Option<&'static str> {
         match self.spec.id.as_str() {
@@ -279,6 +311,9 @@ impl CatalogEntry {
             WHISPER_LARGE_V3_TURBO => Some("mit"),
             VOXTRAL_MINI_3B
             | CAVELING_2_MINI
+            | INKLING_2_MINI
+            | QWEN3_VL_8B
+            | QWEN3_8_27B_NVFP4
             | QWEN3_ASR_1_7B
             | COHERE_TRANSCRIBE_03_2026
             | QWEN3_TTS_0_6B_CUSTOMVOICE
@@ -365,7 +400,7 @@ impl CatalogEntry {
     /// The multimodal projector (llama.cpp `--mmproj`) the entry needs, pinned like the model
     /// file: the audio encoder for [`VOXTRAL_MINI_3B`], and the audio generator (codec, voices,
     /// reference encoder) of each GGUF text-to-speech entry, and the vision encoder of
-    /// [`CAVELING_2_MINI`] (Q8_0). `None` for the other text models and the checkpoints vLLM serves.
+    /// [`CAVELING_2_MINI`] and [`INKLING_2_MINI`] (Q8_0). `None` for the other text models and the checkpoints vLLM serves.
     /// Download it with the same consent gate as the model.
     pub fn projector(&self) -> Option<ModelSpec> {
         match self.spec.id.as_str() {
@@ -384,6 +419,14 @@ impl CatalogEntry {
                 "mmproj-Caveling-2-Mini-Q8_0.gguf",
                 345_911_360,
                 "ff510827b8f496f6e0755a374c74d8aee0ab5186d953e0e3a6d1fb17a98d3e9f",
+            )),
+            INKLING_2_MINI => Some(spec(
+                "inkling-2-mini-mmproj",
+                "Inkling 2 Mini vision encoder (Q8_0)",
+                "ggml-org/Inkling-2-Mini-GGUF",
+                "mmproj-Inkling-2-Mini-Q8_0.gguf",
+                345_910_944,
+                "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb",
             )),
             QWEN3_TTS_1_7B_BASE => Some(spec(
                 "qwen3-tts-1.7b-base-mmproj",
@@ -520,8 +563,8 @@ const DRAMA_3_LANGUAGES: [&str; 83] = [
 
 /// The tiered catalog: chat models smallest first, then the embedding model, then the
 /// speech-to-text models, then the text-to-speech models. Sizes and SHA-256 from the Hugging Face
-/// API (2026-11-19; Voxtral 2026-11-26; text to speech 2026-11-27; Caveling 2 Mini and the vLLM
-/// speech-to-text checkpoints 2026-12-02); the Gemma 4 files are `weirdnet-model`'s own pinned
+/// API (2026-11-19; Voxtral 2026-11-26; text to speech 2026-11-27; Caveling 2 Mini, Inkling 2 Mini,
+/// Qwen3-VL 8B, Qwen3.8 27B and the vLLM speech-to-text checkpoints 2026-12-02); the Gemma 4 files are `weirdnet-model`'s own pinned
 /// entries.
 pub fn catalog() -> Vec<CatalogEntry> {
     let gemma = |id: &str| crate::catalog::find(id).expect("weirdnet-model ships Gemma 4");
@@ -589,9 +632,10 @@ pub fn catalog() -> Vec<CatalogEntry> {
             8192,
         ),
         // Caveling 2 Mini (caveman-so, Apache-2.0): Inkling 2 Mini with its attention layers
-        // fine-tuned, 26B with 3.4B active. Only 4 of its 24 layers attend over the whole context
-        // (the other 20 slide a 1024-token window, a fixed 84 MB per slot that the figure leaves
-        // out): 4 layers x 8 KV heads x (128 + 128) x 2 bytes, from the repo's `config.json`.
+        // fine-tuned, 26B with 3.4B active. Only 4 of its 24 layers attend over the whole context,
+        // and three of the passes of its looped core keep a cache each (LOOPED_MINI_KV_BYTES, from
+        // the repo's `config.json`; the other 20 layers slide a 1024-token window, a fixed amount
+        // per slot that the figure leaves out).
         // Sized at the context it runs at (CAVELING_CONTEXT), with its vision projector. The
         // Q4_K_M file is the one pinned: the repo also holds an NVFP4 file, a draft model
         // (`dspark-`) for speculative decoding and an `imatrix.gguf`, none of them a chat model
@@ -608,7 +652,27 @@ pub fn catalog() -> Vec<CatalogEntry> {
             "Q4_K_M",
             26.0,
             3.4,
-            16_384,
+            LOOPED_MINI_KV_BYTES,
+            CAVELING_CONTEXT,
+        ),
+        // Inkling 2 Mini (Thinking Machines, Apache-2.0): the model Caveling 2 Mini is fine-tuned
+        // from, and the same shape (26B, 3.4B active, looped core, vision). ggml-org's GGUF repo
+        // has BF16, Q8_0, NVFP4 and IQ4_NL files and an imatrix: the IQ4_NL file is the one pinned
+        // (17.6 GB, what the nodes run; its card lists a KL divergence of 0.0095 against BF16).
+        // Sized and launched like Caveling.
+        chat(
+            spec(
+                INKLING_2_MINI,
+                "Inkling 2 Mini (IQ4_NL)",
+                "ggml-org/Inkling-2-Mini-GGUF",
+                "Inkling-2-Mini-IQ4_NL.gguf",
+                17_627_940_768,
+                "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+            ),
+            "IQ4_NL",
+            26.0,
+            3.4,
+            LOOPED_MINI_KV_BYTES,
             CAVELING_CONTEXT,
         ),
         chat(
@@ -640,6 +704,47 @@ pub fn catalog() -> Vec<CatalogEntry> {
             32.8,
             262_144,
             8192,
+        ),
+        // Chat checkpoints for vLLM (Hugging Face repos, not GGUF files: `is_gguf` is false, so a
+        // plan never picks them). Sizes, SHA-256 and the commit from the Hugging Face API,
+        // 2026-12-02; the commits are the snapshots the Ymir nodes run.
+        //
+        // Qwen3-VL 8B Instruct (Qwen, Apache-2.0): 8.77B parameters (the shards' bytes at 2 bytes
+        // each), 36 layers x 8 KV heads x (128 + 128) x 2 bytes, from `config.json`. Four shards.
+        // Sized at 32768 tokens.
+        chat(
+            spec(
+                QWEN3_VL_8B,
+                "Qwen3-VL 8B Instruct (BF16, vLLM)",
+                "Qwen/Qwen3-VL-8B-Instruct",
+                "model-00001-of-00004.safetensors",
+                4_902_275_944,
+                "d5d0aef0eb170fc7453a296c43c0849a56f510555d3588e4fd662bb35490aefa",
+            ),
+            "BF16",
+            8.77,
+            8.77,
+            36 * 8 * 256 * 2,
+            32_768,
+        ),
+        // Qwen3.8 27B NVFP4 (RadixArk's quantization of Qwen3.8-27B for NVIDIA Blackwell, Apache-2.0;
+        // its card names SGLang, Ymir serves it on vLLM): dense, 27B. One layer in four attends over
+        // the whole context (`full_attention_interval` 4 of 64 layers, 4 KV heads x (256 + 256) x
+        // 2 bytes), the rest keep a fixed-size state. Three shards. Sized at 131072 tokens.
+        chat(
+            spec(
+                QWEN3_8_27B_NVFP4,
+                "Qwen3.8 27B (NVFP4, vLLM, Blackwell)",
+                "RadixArk/Qwen3.8-27B-NVFP4",
+                "model-00001-of-00003.safetensors",
+                9_965_652_544,
+                "fbcdb5ba1cdda462b5f38592d071e772c4d398afea61a0aa9188b32d1a239a79",
+            ),
+            "NVFP4",
+            27.0,
+            27.0,
+            16 * 4 * 512 * 2,
+            131_072,
         ),
         CatalogEntry {
             spec: spec(
@@ -969,7 +1074,7 @@ pub struct Plan {
     pub notes: Vec<String>,
 }
 
-/// Picks the largest chat model that fits with its KV budget, a Gemma 4 stand-in and the embedding
+/// Picks the largest chat model (a GGUF file; the vLLM checkpoints are for an app that runs vLLM and picks one itself) that fits with its KV budget, a Gemma 4 stand-in and the embedding
 /// model. CPU-only machines only get models with at most 4B active parameters, so answers stay
 /// usable.
 pub fn plan(hw: &Hardware, budget: Budget) -> Plan {
@@ -980,7 +1085,7 @@ pub fn plan(hw: &Hardware, budget: Budget) -> Plan {
     let fits = |e: &&CatalogEntry| e.footprint(slots) <= budget.usable_bytes;
     let main = all
         .iter()
-        .filter(|e| e.purpose == Purpose::Chat && e.spec.id != "smollm2-135m")
+        .filter(|e| e.purpose == Purpose::Chat && e.is_gguf() && e.spec.id != "smollm2-135m")
         .filter(|e| !cpu_only || e.active_params_b <= 4.0)
         .filter(fits)
         .max_by(|a, b| a.params_b.total_cmp(&b.params_b))
@@ -1080,7 +1185,12 @@ mod tests {
         // The projector counts in the footprint; text models have none.
         let without = (v.spec.size + v.kv_bytes_per_token * 16_384) * 11 / 10;
         assert!(v.footprint(1) > without);
-        assert!(catalog().iter().filter(|e| !e.transcribes() && !e.speaks() && e.id() != CAVELING_2_MINI).all(|e| e.projector().is_none()));
+        assert!(
+            catalog()
+                .iter()
+                .filter(|e| !e.transcribes() && !e.speaks() && !matches!(e.id(), CAVELING_2_MINI | INKLING_2_MINI))
+                .all(|e| e.projector().is_none())
+        );
         // Catalog ids stay unique.
         let mut ids: Vec<_> = catalog().iter().map(|e| e.id().to_string()).collect();
         ids.sort();
@@ -1220,8 +1330,9 @@ mod tests {
         assert_eq!(e.engine_args(), ["-fa", "on", "--jinja"]);
         assert_eq!((e.launch_context(), e.launch_gpu_layers()), (Some(346_112), Some(99)));
         assert_eq!(e.context, 346_112);
-        // 4 full-attention layers x 8 KV heads x (128 + 128) x 2 bytes, over the whole context.
-        assert_eq!(e.kv_bytes_per_token, 4 * 8 * 256 * 2);
+        // 4 full-attention layers, two of them in the looped core (three passes, a cache each):
+        // 8 layer caches x 8 KV heads x (128 + 128) x 2 bytes, over the whole context.
+        assert_eq!(e.kv_bytes_per_token, 8 * 8 * 256 * 2);
         let kv = e.kv_bytes_per_token * 346_112;
         let want = (e.spec.size + p.size + kv) * 11 / 10;
         assert!(e.footprint(1).abs_diff(want) < 16, "{} vs {want}", e.footprint(1));
@@ -1239,6 +1350,86 @@ mod tests {
             let hw = box_with(gpus, ram);
             let p = plan(&hw, budget(&hw, None, None));
             assert_ne!(p.main.unwrap().id(), CAVELING_2_MINI);
+        }
+    }
+
+    #[test]
+    fn inkling_is_the_pinned_iq4_nl_file_with_the_same_launch_values_as_caveling() {
+        let e = find(INKLING_2_MINI).expect("in the catalog");
+        let c = find(CAVELING_2_MINI).unwrap();
+        assert_eq!((e.purpose, e.quant.as_str(), e.params_b, e.active_params_b), (Purpose::Chat, "IQ4_NL", 26.0, 3.4));
+        assert!(e.is_gguf() && !e.speaks() && !e.transcribes() && !e.restricted() && !e.gated() && !e.is_sharded());
+        assert_eq!(e.spec.repo, "ggml-org/Inkling-2-Mini-GGUF");
+        // The IQ4_NL file the nodes run, not the repo's BF16, Q8_0 or NVFP4 file nor its importance matrix.
+        assert_eq!((e.spec.file.as_str(), e.spec.size), ("Inkling-2-Mini-IQ4_NL.gguf", 17_627_940_768));
+        assert_eq!(e.spec.sha256.as_deref(), Some("cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4"));
+        let p = e.projector().expect("vision encoder");
+        assert_eq!((p.repo.as_str(), p.file.as_str(), p.size), (e.spec.repo.as_str(), "mmproj-Inkling-2-Mini-Q8_0.gguf", 345_910_944));
+        assert_eq!(p.sha256.as_deref(), Some("233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb"));
+        assert_eq!(e.license(), Some("apache-2.0"));
+        assert_eq!(e.revision(), Some("0bdc580634ceac4c4d921f452777bf44228de9af"));
+        assert_eq!(e.engine_args(), ["-fa", "on", "--jinja"]);
+        assert_eq!((e.launch_context(), e.launch_gpu_layers()), (Some(346_112), Some(99)));
+        // The fine-tune has the base model's shape, so the same cache per token and context.
+        assert_eq!((e.kv_bytes_per_token, e.context), (c.kv_bytes_per_token, c.context));
+        assert_eq!(e.engine_args(), c.engine_args());
+        let want = (e.spec.size + p.size + e.kv_bytes_per_token * 346_112) * 11 / 10;
+        assert!(e.footprint(1).abs_diff(want) < 16);
+        assert_ne!(e.spec.id, "inkling-2-mini-training");
+        assert!(catalog().iter().all(|o| !o.id().contains("training")));
+    }
+
+    #[test]
+    fn the_vllm_chat_checkpoints_are_pinned_and_never_in_a_plan() {
+        let want = [
+            (
+                QWEN3_VL_8B,
+                "Qwen/Qwen3-VL-8B-Instruct",
+                "BF16",
+                4,
+                4_902_275_944 + 4_915_962_496 + 4_999_831_048 + 2_716_270_024,
+                "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b",
+            ),
+            (
+                QWEN3_8_27B_NVFP4,
+                "RadixArk/Qwen3.8-27B-NVFP4",
+                "NVFP4",
+                3,
+                9_965_652_544 + 9_985_757_064 + 1_970_287_672,
+                "319f741cce68d7914884900c138a1fbb70a42f30",
+            ),
+        ];
+        for (id, repo, quant, shards, bytes, rev) in want {
+            let e = find(id).unwrap_or_else(|| panic!("{id} in the catalog"));
+            assert_eq!(
+                (e.purpose, e.is_gguf(), e.spec.repo.as_str(), e.quant.as_str(), e.license()),
+                (Purpose::Chat, false, repo, quant, Some("apache-2.0")),
+                "{id}"
+            );
+            assert!(!e.restricted() && !e.gated() && e.projector().is_none() && e.engine_args().is_empty(), "{id}");
+            assert_eq!((e.files().len(), e.weights_bytes(), e.revision()), (shards, bytes, Some(rev)), "{id}");
+            assert!(e.files().iter().all(|f| is_sha256(&f.sha256) && f.id == id && f.repo == repo), "{id}");
+            assert_eq!(e.files()[0], e.spec, "{id}: the first file is the spec");
+            let kv = e.kv_bytes_per_token * e.context as u64;
+            assert!(e.footprint(1).abs_diff((bytes + kv) * 11 / 10) < 16, "{id}");
+        }
+        assert_eq!(find(QWEN3_VL_8B).unwrap().kv_bytes_per_token, 36 * 8 * 256 * 2);
+        assert_eq!(find(QWEN3_8_27B_NVFP4).unwrap().kv_bytes_per_token, 16 * 4 * 512 * 2);
+        // Every shard of every sharded entry has its own hash.
+        for id in [QWEN3_VL_8B, QWEN3_8_27B_NVFP4] {
+            let hashes: Vec<_> = find(id).unwrap().files().into_iter().map(|f| f.sha256).collect();
+            let mut unique = hashes.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), hashes.len(), "{id}");
+        }
+        // llama.cpp cannot run them: a plan never picks one, whatever the memory.
+        for (gpus, ram) in [(Vec::new(), 62), (Vec::new(), 512), (parse_nvidia_smi("NVIDIA GB10, [N/A], 12.1, 580.95.05", 128 * GIB), 128)] {
+            let hw = box_with(gpus, ram);
+            let p = plan(&hw, budget(&hw, None, None));
+            for e in [&p.main, &p.standin, &p.embedding].into_iter().flatten() {
+                assert!(e.is_gguf(), "{} in a plan", e.id());
+            }
         }
     }
 
@@ -1290,7 +1481,7 @@ mod tests {
         }
         assert_ne!(store.path(&files[0]), store.path(&files[1]));
         // Every other entry is one file, and weights_bytes is the spec's size.
-        for o in catalog().iter().filter(|o| o.id() != QWEN3_ASR_1_7B) {
+        for o in catalog().iter().filter(|o| !matches!(o.id(), QWEN3_ASR_1_7B | QWEN3_VL_8B | QWEN3_8_27B_NVFP4)) {
             assert!(!o.is_sharded(), "{}", o.id());
             assert_eq!(o.files(), vec![o.spec.clone()], "{}", o.id());
             assert_eq!(o.weights_bytes(), o.spec.size, "{}", o.id());
@@ -1303,7 +1494,7 @@ mod tests {
         assert_eq!(args(COHERE_TRANSCRIBE_03_2026), ["--trust-remote-code"]);
         assert!(args(QWEN3_ASR_1_7B).is_empty() && args(WHISPER_LARGE_V3_TURBO).is_empty() && args(VOXTRAL_MINI_3B).is_empty());
         let with: Vec<_> = catalog().into_iter().filter(|e| !e.engine_args().is_empty()).map(|e| e.id().to_string()).collect();
-        assert_eq!(with, [CAVELING_2_MINI, COHERE_TRANSCRIBE_03_2026]);
+        assert_eq!(with, [CAVELING_2_MINI, INKLING_2_MINI, COHERE_TRANSCRIBE_03_2026]);
     }
 
     #[test]
@@ -1315,7 +1506,8 @@ mod tests {
         let other_file = ModelSpec { id: "x".into(), file: "tokenizer.model".into(), ..cohere.spec.clone() };
         assert!(gated(&other_file), "another file of the gated repo");
         assert!(!gated(&find(WHISPER_LARGE_V3_TURBO).unwrap().spec));
-        for id in [CAVELING_2_MINI, QWEN3_ASR_1_7B, WHISPER_LARGE_V3_TURBO, COHERE_TRANSCRIBE_03_2026] {
+        for id in [CAVELING_2_MINI, INKLING_2_MINI, QWEN3_VL_8B, QWEN3_8_27B_NVFP4, QWEN3_ASR_1_7B, WHISPER_LARGE_V3_TURBO, COHERE_TRANSCRIBE_03_2026]
+        {
             assert!(!find(id).unwrap().restricted(), "{id}");
             assert_eq!(restricted_license(&find(id).unwrap().spec), None, "{id}");
         }
