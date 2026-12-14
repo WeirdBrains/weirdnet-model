@@ -2,6 +2,13 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-12-14: v0.6.0 released
+
+- What changed: released v0.6.0 with the release tool from [f6c021e](https://github.com/WeirdBrains/weirdnet-model/commit/f6c021e439ae39efa5127aaab60cfd1b7743db7b): release commit [fe5c591](https://github.com/WeirdBrains/weirdnet-model/commit/fe5c591ff11d7e7ca6508b5db1002038855d1cd5), tag [v0.6.0](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.6.0), on [crates.io](https://crates.io/crates/weirdnet-model/0.6.0) and [docs.rs](https://docs.rs/weirdnet-model/0.6.0).
+- Checks run: the release tool checks before the commit; CI on the release commit passed (CI run 49372172820).
+- Not tested: live networks and devices.
+- What's left and next: nothing for this release; the Weirdnet site lists v0.6.0.
+
 ## 2026-12-14: weirdnet-net 0.9 (release 0.6.0)
 
 - What changed: weirdnet-agent 0.5.11 → 0.6.0 (feature `agent`); no code changes were needed. Commit: the one that adds this entry.
