@@ -2,6 +2,13 @@
 
 Running log for [weirdnet-model](https://github.com/WeirdBrains/weirdnet-model), newest first. Shared rules: the collective `AGENTS.md` and this repo's [AGENTS.md](AGENTS.md).
 
+## 2026-12-14: weirdnet-net 0.9 (release 0.6.0)
+
+- What changed: weirdnet-agent 0.5.11 → 0.6.0 (feature `agent`); no code changes were needed. Commit: the one that adds this entry.
+- Checks run: `cargo fmt --check`, `cargo clippy --locked --all-targets` (default and `--features llama,agent`) with `-D warnings`, `cargo test --locked --no-default-features --features agent`, `cargo test --locked --features llama,agent`, `cargo doc --no-deps --features llama,agent` with `-D warnings`.
+- Not tested: live networks and devices.
+- What's left and next: release v0.6.0 with the release tool from this commit once CI is green, then update the version on the Weirdnet site.
+
 ## 2026-12-02: release 0.5.7
 
 What changed: release `v0.5.7` (tag [v0.5.7](https://github.com/WeirdBrains/weirdnet-model/releases/tag/v0.5.7), the `release: v0.5.7` commit right after this entry). It ships the catalog work below (`59fd260`) to [crates.io](https://crates.io/crates/weirdnet-model/0.5.7); docs at [docs.rs](https://docs.rs/weirdnet-model/0.5.7).

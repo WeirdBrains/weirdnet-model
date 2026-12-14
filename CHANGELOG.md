@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Moves the `agent` feature to weirdnet-agent 0.6 (from 0.5), the weirdnet-agent release on weirdnet-net 0.9; code that also uses weirdnet-agent needs 0.6 as well.
+
 ## [0.5.7] - 2026-12-02
 
 ### Added
